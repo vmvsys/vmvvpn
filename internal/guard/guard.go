@@ -40,7 +40,11 @@ type Guard struct {
 	probeStreak int  // подряд завершённых из-за проверки сессий
 	methodKey   bool // какой вариант ключа транспорта принял Xray
 	lastFetch   time.Time
+	resume      <-chan struct{} // сигнал выхода из сна от менеджера служб (Windows)
 }
+
+// SetResume подключает источник событий выхода из сна (от менеджера служб).
+func (g *Guard) SetResume(ch <-chan struct{}) { g.resume = ch }
 
 // New создаёт надзирателя.
 func New(o Options) *Guard {
@@ -425,6 +429,11 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 		case err := <-exited:
 			g.fail(fmt.Sprintf("Xray завершился: %v (подробности в logs\\xray.log)", err))
 			return finish(endExit)
+
+		case <-g.resume:
+			g.logf("система вышла из сна — перезапуск туннеля")
+			stop()
+			return finish(endResume)
 
 		case <-graceC:
 			graceDone = true

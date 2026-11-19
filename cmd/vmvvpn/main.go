@@ -26,8 +26,6 @@ var version = "dev"
 const usage = `VMVVPN %s — VPN-служба на базе Xray (TUN)
 
 Команды:
-  install [--sub URL]   установить и запустить службу (запросит права администратора)
-  uninstall [--purge]   удалить службу (--purge: также удалить настройки и журналы)
   status                показать состояние службы и туннеля
   check                 проверить подписку и наличие файлов, не меняя систему
   config [--server N]   вывести сгенерированный конфиг Xray (для проверки: xray run -test -c файл)
@@ -45,10 +43,6 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	var err error
 	switch cmd {
-	case "install":
-		err = cmdInstall(args)
-	case "uninstall":
-		err = cmdUninstall(args)
 	case "service":
 		err = cmdService()
 	case "run":
@@ -116,29 +110,11 @@ func newGuard(tee bool) *guard.Guard {
 
 // ---------- команды ----------
 
-func cmdInstall(args []string) error {
-	fs := flag.NewFlagSet("install", flag.ContinueOnError)
-	url := fs.String("sub", "", "ссылка на подписку")
-	pause := fs.Bool("pause", false, "ждать Enter в конце (внутреннее)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	return winsvc.Install(winsvc.InstallOptions{SubURL: *url, DataDir: dataDir(), Pause: *pause, Args: append([]string{"install"}, args...)})
-}
-
-func cmdUninstall(args []string) error {
-	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
-	purge := fs.Bool("purge", false, "удалить также настройки и журналы")
-	pause := fs.Bool("pause", false, "ждать Enter в конце (внутреннее)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	return winsvc.Uninstall(winsvc.UninstallOptions{Purge: *purge, DataDir: dataDir(), Pause: *pause, Args: append([]string{"uninstall"}, args...)})
-}
-
 func cmdService() error {
-	return winsvc.Run(winsvc.ServiceName, func(ctx context.Context) error {
-		newGuard(false).Run(ctx)
+	return winsvc.Run(func(ctx context.Context, ev winsvc.Events) error {
+		g := newGuard(false)
+		g.SetResume(ev.Resume)
+		g.Run(ctx)
 		return nil
 	})
 }
@@ -151,7 +127,7 @@ func cmdRun() error {
 }
 
 func cmdStatus() error {
-	fmt.Println("Служба:", winsvc.ServiceState())
+	fmt.Println("Служба:", winsvc.StateText())
 	data, err := os.ReadFile(filepath.Join(dataDir(), "state.json"))
 	if err != nil {
 		fmt.Println("Состояние: файла state.json пока нет")

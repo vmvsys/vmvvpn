@@ -1,163 +1,262 @@
 //go:build windows
 
-// Package winsvc: служба Windows без внешних зависимостей (прямые вызовы advapi32),
-// а также установка/удаление службы и повышение прав.
+// Package winsvc — служба Windows (golang.org/x/sys/windows/svc), управление ею и повышение прав.
 package winsvc
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
-	"sync"
-	"syscall"
-	"unsafe"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 // ServiceName — имя службы в Windows.
 const ServiceName = "VMVVPN"
 
-const (
-	svcOwnProcess = 0x00000010
+// DisplayName — имя в списке служб.
+const DisplayName = "VMVVPN (VPN-служба)"
 
-	stateStopped     = 1
-	stateStartPend   = 2
-	stateStopPending = 3
-	stateRunning     = 4
-
-	acceptStop     = 0x1
-	acceptShutdown = 0x4
-
-	ctlStop        = 1
-	ctlInterrogate = 4
-	ctlShutdown    = 5
-
-	errCallNotImplemented = 120
-	errServiceSpecific    = 1066
-)
-
-var (
-	advapi32                       = syscall.NewLazyDLL("advapi32.dll")
-	procStartServiceCtrlDispatcher = advapi32.NewProc("StartServiceCtrlDispatcherW")
-	procRegisterCtrlHandlerEx      = advapi32.NewProc("RegisterServiceCtrlHandlerExW")
-	procSetServiceStatus           = advapi32.NewProc("SetServiceStatus")
-)
-
-type serviceStatus struct {
-	ServiceType             uint32
-	CurrentState            uint32
-	ControlsAccepted        uint32
-	Win32ExitCode           uint32
-	ServiceSpecificExitCode uint32
-	CheckPoint              uint32
-	WaitHint                uint32
+// Events — события питания от менеджера служб.
+type Events struct {
+	// Resume получает сигнал при выходе из сна/гибернации.
+	Resume <-chan struct{}
 }
 
-type serviceTableEntry struct {
-	name *uint16
-	proc uintptr
+type handler struct {
+	fn func(ctx context.Context, ev Events) error
 }
 
-var (
-	runFn        func(ctx context.Context) error
-	statusHandle uintptr
-	statusMu     sync.Mutex
-	curState     uint32
-	curAccepts   uint32
-	checkpoint   uint32
-	cancelRun    context.CancelFunc
-	runErr       error
+func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+	status <- svc.Status{State: svc.StartPending}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	resume := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() { done <- h.fn(ctx, Events{Resume: resume}) }()
 
-	ctlHandlerPtr  = syscall.NewCallback(ctlHandler)
-	serviceMainPtr = syscall.NewCallback(serviceMain)
-)
+	const accepted = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPowerEvent
+	status <- svc.Status{State: svc.Running, Accepts: accepted}
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				return true, 1
+			}
+			return false, 0
+		case c := <-req:
+			switch c.Cmd {
+			case svc.Interrogate:
+				status <- c.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				status <- svc.Status{State: svc.StopPending, WaitHint: 20000}
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(18 * time.Second):
+				}
+				return false, 0
+			case svc.PowerEvent:
+				// PBT_APMRESUMEAUTOMATIC = 0x12, PBT_APMRESUMESUSPEND = 0x7
+				if c.EventType == 0x12 || c.EventType == 0x7 {
+					select {
+					case resume <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}
+	}
+}
 
-// Run передаёт управление диспетчеру служб Windows и запускает fn, пока служба не будет остановлена.
-// Должна вызываться только процессом, запущенным менеджером служб (команда "service").
-func Run(name string, fn func(ctx context.Context) error) error {
-	runFn = fn
-	namePtr, err := syscall.UTF16PtrFromString(name)
+// Run передаёт управление диспетчеру служб. Вызывать только из процесса, запущенного менеджером служб.
+func Run(fn func(ctx context.Context, ev Events) error) error {
+	return svc.Run(ServiceName, &handler{fn: fn})
+}
+
+// IsService сообщает, запущен ли процесс менеджером служб.
+func IsService() bool {
+	ok, err := svc.IsWindowsService()
+	return err == nil && ok
+}
+
+// ---------- управление ----------
+
+func connect() (*mgr.Mgr, error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return nil, fmt.Errorf("менеджер служб: %w (нужны права администратора)", err)
+	}
+	return m, nil
+}
+
+// Exists — установлена ли служба.
+func Exists() bool {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return false
+	}
+	s.Close()
+	return true
+}
+
+// StateText — человекочитаемое состояние службы.
+func StateText() string {
+	m, err := mgr.Connect()
+	if err != nil {
+		return "неизвестно (" + err.Error() + ")"
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return "не установлена"
+	}
+	defer s.Close()
+	st, err := s.Query()
+	if err != nil {
+		return "неизвестно"
+	}
+	switch st.State {
+	case svc.Running:
+		return "работает"
+	case svc.Stopped:
+		return "остановлена"
+	case svc.StartPending:
+		return "запускается"
+	case svc.StopPending:
+		return "останавливается"
+	}
+	return fmt.Sprintf("состояние %d", st.State)
+}
+
+// Install создаёт службу (или обновляет путь к программе), включает автозапуск и авто-перезапуск при сбоях.
+func Install(exePath string) error {
+	m, err := connect()
 	if err != nil {
 		return err
 	}
-	runtime.LockOSThread()
-	table := []serviceTableEntry{{name: namePtr, proc: serviceMainPtr}, {}}
-	r, _, e := procStartServiceCtrlDispatcher.Call(uintptr(unsafe.Pointer(&table[0])))
-	if r == 0 {
-		return fmt.Errorf("StartServiceCtrlDispatcher: %w (программа должна запускаться как служба)", e)
+	defer m.Disconnect()
+	cfg := mgr.Config{
+		ServiceType:  windows.SERVICE_WIN32_OWN_PROCESS,
+		StartType:    mgr.StartAutomatic,
+		ErrorControl: mgr.ErrorNormal,
+		DisplayName:  DisplayName,
+		Description:  "Держит VPN-туннель (Xray TUN) включённым и обновляет подписку и правила.",
 	}
-	return runErr
-}
-
-func setStatus(state, accepts, waitHint, specificExit uint32) {
-	statusMu.Lock()
-	defer statusMu.Unlock()
-	curState, curAccepts = state, accepts
-	st := serviceStatus{
-		ServiceType:      svcOwnProcess,
-		CurrentState:     state,
-		ControlsAccepted: accepts,
-		WaitHint:         waitHint,
-	}
-	if state == stateStartPend || state == stateStopPending {
-		checkpoint++
-		st.CheckPoint = checkpoint
-	} else {
-		checkpoint = 0
-	}
-	if specificExit != 0 {
-		st.Win32ExitCode = errServiceSpecific
-		st.ServiceSpecificExitCode = specificExit
-	}
-	procSetServiceStatus.Call(statusHandle, uintptr(unsafe.Pointer(&st)))
-}
-
-func reportCurrent() {
-	statusMu.Lock()
-	st := serviceStatus{ServiceType: svcOwnProcess, CurrentState: curState, ControlsAccepted: curAccepts}
-	statusMu.Unlock()
-	procSetServiceStatus.Call(statusHandle, uintptr(unsafe.Pointer(&st)))
-}
-
-// ctlHandler вызывается менеджером служб (HandlerEx).
-func ctlHandler(ctl, eventType, eventData, ctxData uintptr) uintptr {
-	switch ctl {
-	case ctlStop, ctlShutdown:
-		setStatus(stateStopPending, 0, 20000, 0)
-		if cancelRun != nil {
-			cancelRun()
-		}
-		return 0
-	case ctlInterrogate:
-		reportCurrent()
-		return 0
-	}
-	return errCallNotImplemented
-}
-
-// serviceMain — ServiceMain, вызывается менеджером служб в отдельном потоке.
-func serviceMain(argc uint32, argv uintptr) uintptr {
-	namePtr, _ := syscall.UTF16PtrFromString(ServiceName)
-	h, _, _ := procRegisterCtrlHandlerEx.Call(uintptr(unsafe.Pointer(namePtr)), ctlHandlerPtr, 0)
-	if h == 0 {
-		runErr = errors.New("RegisterServiceCtrlHandlerEx не удался")
-		return 0
-	}
-	statusHandle = h
-	setStatus(stateStartPend, 0, 10000, 0)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancelRun = cancel
-	done := make(chan error, 1)
-	go func() { done <- runFn(ctx) }()
-
-	setStatus(stateRunning, acceptStop|acceptShutdown, 0, 0)
-	err := <-done
-	runErr = err
+	s, err := m.OpenService(ServiceName)
 	if err != nil {
-		setStatus(stateStopped, 0, 0, 1)
+		s, err = m.CreateService(ServiceName, exePath, cfg, "service")
+		if err != nil {
+			return fmt.Errorf("создание службы: %w", err)
+		}
 	} else {
-		setStatus(stateStopped, 0, 0, 0)
+		cur, cerr := s.Config()
+		if cerr != nil {
+			s.Close()
+			return fmt.Errorf("чтение настроек службы: %w", cerr)
+		}
+		cur.BinaryPathName = `"` + exePath + `" service`
+		cur.StartType = cfg.StartType
+		cur.DisplayName = cfg.DisplayName
+		cur.Description = cfg.Description
+		if err := s.UpdateConfig(cur); err != nil {
+			s.Close()
+			return fmt.Errorf("обновление службы: %w", err)
+		}
 	}
-	return 0
+	defer s.Close()
+	actions := []mgr.RecoveryAction{
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 60 * time.Second},
+	}
+	if err := s.SetRecoveryActions(actions, 86400); err != nil {
+		return fmt.Errorf("настройка авто-перезапуска: %w", err)
+	}
+	_ = s.SetRecoveryActionsOnNonCrashFailures(true)
+	return nil
+}
+
+// Start запускает службу и ждёт, пока она перейдёт в состояние «работает».
+func Start() error {
+	m, err := connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return fmt.Errorf("служба не установлена: %w", err)
+	}
+	defer s.Close()
+	if st, err := s.Query(); err == nil && st.State == svc.Running {
+		return nil
+	}
+	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return fmt.Errorf("запуск службы: %w", err)
+	}
+	return waitState(s, svc.Running, 30*time.Second)
+}
+
+// Stop останавливает службу и ждёт остановки.
+func Stop() error {
+	m, err := connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return nil // нет службы — нечего останавливать
+	}
+	defer s.Close()
+	st, err := s.Query()
+	if err != nil || st.State == svc.Stopped {
+		return err
+	}
+	if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+		return fmt.Errorf("остановка службы: %w", err)
+	}
+	return waitState(s, svc.Stopped, 40*time.Second)
+}
+
+// Delete удаляет службу.
+func Delete() error {
+	m, err := connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return nil
+	}
+	defer s.Close()
+	if err := s.Delete(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+		return fmt.Errorf("удаление службы: %w", err)
+	}
+	return nil
+}
+
+func waitState(s *mgr.Service, want svc.State, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		st, err := s.Query()
+		if err != nil {
+			return err
+		}
+		if st.State == want {
+			return nil
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return fmt.Errorf("служба не перешла в нужное состояние за %s", timeout)
 }

@@ -30,6 +30,10 @@ type Params struct {
 	TunDNS        []string
 	LogLevel      string
 
+	// UDPMode: "" или "native" — UDP как есть (при flow=xtls-rprx-vision Xray сам использует XUDP);
+	// "xudp" — принудительно включить XUDP (mux только для UDP): полноконусный NAT для STUN/звонков.
+	UDPMode string
+
 	// UseMethodKey — писать ключ транспорта как "method" вместо "network"
 	// (в новейших версиях Xray документация переименовала поле).
 	UseMethodKey bool
@@ -216,7 +220,7 @@ func buildOutbound(p Params) (map[string]any, error) {
 		return nil, fmt.Errorf("транспорт %q не поддерживается", s.Network)
 	}
 
-	return map[string]any{
+	ob := map[string]any{
 		"tag":      "proxy",
 		"protocol": "vless",
 		"settings": map[string]any{
@@ -227,7 +231,17 @@ func buildOutbound(p Params) (map[string]any, error) {
 			}},
 		},
 		"streamSettings": stream,
-	}, nil
+	}
+	if p.UDPMode == "xudp" {
+		ob["mux"] = xudpMux()
+	}
+	return ob, nil
+}
+
+// xudpMux — mux только для UDP (XUDP): TCP идёт обычным путём (concurrency=-1).
+// Документация Xray: outbound.md, MuxObject (xudpConcurrency, xudpProxyUDP443).
+func xudpMux() map[string]any {
+	return map[string]any{"enabled": true, "concurrency": -1, "xudpConcurrency": 16, "xudpProxyUDP443": "reject"}
 }
 
 // rawOutbound использует готовый outbound из JSON-подписки, подменяя адрес на IP.

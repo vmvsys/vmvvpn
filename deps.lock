@@ -1,0 +1,6 @@
+# Версии и контрольные суммы зависимостей сборки. Меняйте осознанно: build.sh откажется
+# продолжать, если SHA256 скачанного файла не совпадёт.
+# Формат: ИМЯ  ВЕРСИЯ  SHA256  URL
+xray-windows-64   v26.11.9  1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d  https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip
+xray-macos-arm64  v26.11.9  233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26  https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-macos-arm64-v8a.zip
+wintun            0.14.1    07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  https://www.wintun.net/builds/wintun-0.14.1.zip

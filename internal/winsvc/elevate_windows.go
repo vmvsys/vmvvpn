@@ -4,60 +4,79 @@ package winsvc
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-var (
-	shell32           = syscall.NewLazyDLL("shell32.dll")
-	procShellExecuteW = shell32.NewProc("ShellExecuteW")
-)
+var procShellExecuteExW = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
 
-const tokenElevation = 20
+// shellExecuteInfo — SHELLEXECUTEINFOW.
+type shellExecuteInfo struct {
+	cbSize         uint32
+	fMask          uint32
+	hwnd           windows.Handle
+	lpVerb         *uint16
+	lpFile         *uint16
+	lpParameters   *uint16
+	lpDirectory    *uint16
+	nShow          int32
+	hInstApp       windows.Handle
+	lpIDList       uintptr
+	lpClass        *uint16
+	hkeyClass      windows.Handle
+	dwHotKey       uint32
+	hIconOrMonitor windows.Handle
+	hProcess       windows.Handle
+}
+
+const seeMaskNoCloseProcess = 0x00000040
 
 // IsElevated сообщает, запущен ли процесс с правами администратора.
 func IsElevated() bool {
-	p, err := syscall.GetCurrentProcess()
-	if err != nil {
-		return false
-	}
-	var token syscall.Token
-	if err := syscall.OpenProcessToken(p, syscall.TOKEN_QUERY, &token); err != nil {
-		return false
-	}
-	defer token.Close()
-	var elevated, ret uint32
-	err = syscall.GetTokenInformation(token, tokenElevation, (*byte)(unsafe.Pointer(&elevated)), uint32(unsafe.Sizeof(elevated)), &ret)
-	return err == nil && elevated != 0
+	return windows.GetCurrentProcessToken().IsElevated()
 }
 
-// RelaunchElevated запускает эту же программу с запросом UAC (в новом окне консоли).
-func RelaunchElevated(args []string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
+// RunElevatedWait запускает exe с запросом UAC (один запрос), ждёт завершения и возвращает код выхода.
+// Окно у запущенного процесса скрыто: ход установки пишется в журнал.
+func RunElevatedWait(exe string, args []string) (uint32, error) {
 	esc := make([]string, len(args))
 	for i, a := range args {
 		esc[i] = syscall.EscapeArg(a)
 	}
-	verb, _ := syscall.UTF16PtrFromString("runas")
-	file, _ := syscall.UTF16PtrFromString(exe)
-	params, _ := syscall.UTF16PtrFromString(strings.Join(esc, " "))
-	dir, _ := syscall.UTF16PtrFromString(filepath.Dir(exe))
-	r, _, e := procShellExecuteW.Call(
-		0,
-		uintptr(unsafe.Pointer(verb)),
-		uintptr(unsafe.Pointer(file)),
-		uintptr(unsafe.Pointer(params)),
-		uintptr(unsafe.Pointer(dir)),
-		1, // SW_SHOWNORMAL
-	)
-	if r <= 32 {
-		return fmt.Errorf("не удалось получить права администратора (код %d, %v) — возможно, запрос UAC отклонён", r, e)
+	verb, _ := windows.UTF16PtrFromString("runas")
+	file, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return 0, err
 	}
-	return nil
+	params, _ := windows.UTF16PtrFromString(strings.Join(esc, " "))
+	info := shellExecuteInfo{
+		fMask:        seeMaskNoCloseProcess,
+		lpVerb:       verb,
+		lpFile:       file,
+		lpParameters: params,
+		nShow:        0, // SW_HIDE
+	}
+	info.cbSize = uint32(unsafe.Sizeof(info))
+	r, _, e := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
+	if r == 0 {
+		if errno, ok := e.(syscall.Errno); ok && errno == windows.ERROR_CANCELLED {
+			return 0, fmt.Errorf("запрос прав администратора отклонён")
+		}
+		return 0, fmt.Errorf("не удалось запросить права администратора: %v", e)
+	}
+	if info.hProcess == 0 {
+		return 0, fmt.Errorf("процесс установки не запущен")
+	}
+	defer windows.CloseHandle(info.hProcess)
+	if _, err := windows.WaitForSingleObject(info.hProcess, windows.INFINITE); err != nil {
+		return 0, err
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(info.hProcess, &code); err != nil {
+		return 0, err
+	}
+	return code, nil
 }
