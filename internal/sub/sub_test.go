@@ -1,0 +1,160 @@
+package sub
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+)
+
+const uuid = "11111111-2222-3333-4444-555555555555"
+
+func TestParseRealityVision(t *testing.T) {
+	l := "vless://" + uuid + "@example.com:443?type=tcp&security=reality&pbk=PUBKEY&fp=firefox&sni=www.microsoft.com&sid=ab12&flow=xtls-rprx-vision&encryption=none&spx=%2F#My%20Server"
+	s, err := ParseLink(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Address != "example.com" || s.Port != 443 || s.ID != uuid {
+		t.Fatalf("база: %+v", s)
+	}
+	if s.Security != "reality" || s.PublicKey != "PUBKEY" || s.ShortID != "ab12" || s.SNI != "www.microsoft.com" || s.Finger != "firefox" {
+		t.Fatalf("reality: %+v", s)
+	}
+	if s.Flow != "xtls-rprx-vision" || s.Remark != "My Server" || s.SpiderX != "/" {
+		t.Fatalf("прочее: %+v", s)
+	}
+	if s.Network != "raw" && s.Network != "tcp" {
+		t.Fatalf("network = %q", s.Network)
+	}
+}
+
+func TestParseXHTTPRealityExtraUnicode(t *testing.T) {
+	extra := `{"xPaddingBytes":"100-1000","noGRPCHeader":false}`
+	l := "vless://" + uuid + "@host.example:8443?type=xhttp&security=reality&pbk=K&sni=a.example&path=%2Fxh&mode=packet-up&host=cdn.example&extra=" +
+		strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(extra, "{", "%7B"), "}", "%7D"), `"`, "%22") + "#%F0%9F%87%A9%F0%9F%87%AA%20Germany"
+	s, err := ParseLink(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Network != "xhttp" || s.Path != "/xh" || s.Mode != "packet-up" || s.Host != "cdn.example" {
+		t.Fatalf("xhttp: %+v", s)
+	}
+	if v, _ := s.Extra["xPaddingBytes"].(string); v != "100-1000" {
+		t.Fatalf("extra потерян: %#v", s.Extra)
+	}
+	if !strings.Contains(s.Remark, "Germany") {
+		t.Fatalf("remark: %q", s.Remark)
+	}
+}
+
+func TestParseXHTTPDefaults(t *testing.T) {
+	s, err := ParseLink("vless://" + uuid + "@h.example:443?type=xhttp&security=tls&sni=h.example#x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Path != "/" || s.Mode != "auto" {
+		t.Fatalf("умолчания: path=%q mode=%q", s.Path, s.Mode)
+	}
+}
+
+func TestParseIPv6(t *testing.T) {
+	s, err := ParseLink("vless://" + uuid + "@[2001:db8::1]:443?type=tcp&security=tls&sni=x.example#v6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Address != "2001:db8::1" || s.Port != 443 {
+		t.Fatalf("ipv6: %+v", s)
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	bad := []string{
+		"vmess://abc",
+		"vless://" + uuid + "@h:443?type=tcp&security=reality&sni=x",        // нет pbk
+		"vless://" + uuid + "@h:443?type=tcp&headerType=http&security=none", // http-обфускация
+		"vless://" + uuid + "@h:0?type=tcp",                                 // порт
+		"vless://@h:443?type=tcp",                                           // нет uuid
+		"vless://" + uuid + "@h:443?type=kcp&security=none",                 // неподдерживаемый транспорт
+	}
+	for _, l := range bad {
+		if _, err := ParseLink(l); err == nil {
+			t.Errorf("ожидалась ошибка для %q", l)
+		}
+	}
+}
+
+func link(name string) string {
+	return "vless://" + uuid + "@" + name + ".example:443?type=tcp&security=tls&sni=" + name + ".example#" + name
+}
+
+func TestDecodeFormats(t *testing.T) {
+	plain := link("a") + "\n" + link("b") + "\ntrojan://pw@c.example:443#c\n\n# comment\n"
+	cases := map[string]string{
+		"plain":     plain,
+		"b64std":    base64.StdEncoding.EncodeToString([]byte(plain)),
+		"b64raw":    base64.RawStdEncoding.EncodeToString([]byte(plain)),
+		"b64url":    base64.URLEncoding.EncodeToString([]byte(plain)),
+		"b64rawurl": base64.RawURLEncoding.EncodeToString([]byte(plain)),
+		"bom":       "\xEF\xBB\xBF" + plain,
+		"crlf":      strings.ReplaceAll(plain, "\n", "\r\n"),
+	}
+	for name, body := range cases {
+		res, err := Decode([]byte(body))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if len(res.Servers) != 2 {
+			t.Errorf("%s: серверов %d, ожидалось 2 (skipped=%v)", name, len(res.Servers), res.Skipped)
+		}
+	}
+}
+
+func TestDecodeEmpty(t *testing.T) {
+	if _, err := Decode([]byte("  \n")); err == nil {
+		t.Fatal("пустой ответ должен давать ошибку")
+	}
+	if _, err := Decode([]byte("<html>Forbidden</html>")); err == nil {
+		t.Fatal("html вместо подписки должен давать ошибку")
+	}
+}
+
+func TestDecodeJSON(t *testing.T) {
+	body := `{"remarks":"JSON srv","outbounds":[
+	  {"tag":"direct","protocol":"freedom"},
+	  {"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"j.example","port":443,"users":[{"id":"` + uuid + `","encryption":"none"}]}]},
+	   "streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"j.example"},"xhttpSettings":{"path":"/p"}}}]}`
+	res, err := Decode([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Servers) != 1 {
+		t.Fatalf("серверов %d", len(res.Servers))
+	}
+	s := res.Servers[0]
+	if s.Network != "json" || s.Address != "j.example" || s.Port != 443 || len(s.Outbound) == 0 {
+		t.Fatalf("json-сервер: %+v", s)
+	}
+	if s.Remark != "JSON srv" {
+		t.Fatalf("remark: %q", s.Remark)
+	}
+}
+
+func TestKeyStable(t *testing.T) {
+	a, _ := ParseLink(link("a"))
+	a2, _ := ParseLink(link("a"))
+	b, _ := ParseLink(link("b"))
+	if a.Key() != a2.Key() {
+		t.Fatal("ключ нестабилен")
+	}
+	if a.Key() == b.Key() {
+		t.Fatal("разные серверы дали один ключ")
+	}
+}
+
+func TestMaskURL(t *testing.T) {
+	m := MaskURL("https://sub.example.com/api/sub/SECRETTOKEN123?x=1")
+	if strings.Contains(m, "SECRETTOKEN123") {
+		t.Fatalf("токен виден: %s", m)
+	}
+}

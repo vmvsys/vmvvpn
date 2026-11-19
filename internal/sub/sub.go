@@ -1,0 +1,394 @@
+// Package sub загружает и разбирает подписки: base64-списки vless://, простой текст и JSON-конфиги Xray.
+package sub
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Server — один сервер из подписки.
+type Server struct {
+	Remark     string         `json:"remark"`
+	Address    string         `json:"address"`
+	Port       int            `json:"port"`
+	ID         string         `json:"id,omitempty"`
+	Flow       string         `json:"flow,omitempty"`
+	Encryption string         `json:"encryption,omitempty"`
+	Network    string         `json:"network"`  // raw | xhttp | ws | grpc | httpupgrade | json
+	Security   string         `json:"security"` // none | tls | reality
+	SNI        string         `json:"sni,omitempty"`
+	Finger     string         `json:"fp,omitempty"`
+	ALPN       []string       `json:"alpn,omitempty"`
+	Host       string         `json:"host,omitempty"`
+	Path       string         `json:"path,omitempty"`
+	Mode       string         `json:"mode,omitempty"`
+	Extra      map[string]any `json:"extra,omitempty"`
+	PublicKey  string         `json:"pbk,omitempty"`
+	ShortID    string         `json:"sid,omitempty"`
+	SpiderX    string         `json:"spx,omitempty"`
+	PQV        string         `json:"pqv,omitempty"`
+	Service    string         `json:"service_name,omitempty"`
+	Authority  string         `json:"authority,omitempty"`
+	MultiMode  bool           `json:"multi_mode,omitempty"`
+
+	// Outbound — готовый outbound из JSON-подписки (Network == "json").
+	Outbound map[string]any `json:"outbound,omitempty"`
+}
+
+// Key — стабильный отпечаток сервера: меняется, если изменились параметры подключения.
+func (s Server) Key() string {
+	b, _ := json.Marshal(s)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:8])
+}
+
+func (s Server) String() string {
+	name := s.Remark
+	if name == "" {
+		name = "(без названия)"
+	}
+	return fmt.Sprintf("%s — %s:%d [%s/%s]", name, s.Address, s.Port, s.Network, s.Security)
+}
+
+// Result — итог разбора подписки.
+type Result struct {
+	Servers []Server
+	Skipped []string // причины пропуска ссылок
+}
+
+const maxBody = 8 << 20
+
+// Fetch скачивает подписку.
+func Fetch(ctx context.Context, rawURL string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "VMVVPN/0.1")
+	req.Header.Set("Accept", "*/*")
+	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("загрузка подписки: %w", maskErr(err, rawURL))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("подписка вернула HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return nil, fmt.Errorf("чтение подписки: %w", err)
+	}
+	return body, nil
+}
+
+// MaskURL скрывает путь и параметры ссылки (в них обычно секретный токен).
+func MaskURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "(некорректная ссылка)"
+	}
+	return u.Scheme + "://" + u.Host + "/…"
+}
+
+func maskErr(err error, raw string) error {
+	msg := strings.ReplaceAll(err.Error(), raw, MaskURL(raw))
+	return errors.New(msg)
+}
+
+// Decode разбирает тело подписки.
+func Decode(body []byte) (Result, error) {
+	text := strings.TrimSpace(strings.TrimPrefix(string(body), "\uFEFF"))
+	if text == "" {
+		return Result{}, errors.New("пустой ответ подписки")
+	}
+	if text[0] == '{' || text[0] == '[' {
+		return decodeJSON([]byte(text))
+	}
+	if !strings.Contains(text, "://") {
+		dec, ok := tryBase64(text)
+		if !ok {
+			return Result{}, errors.New("не удалось распознать формат подписки")
+		}
+		text = strings.TrimSpace(dec)
+		if text != "" && (text[0] == '{' || text[0] == '[') {
+			return decodeJSON([]byte(text))
+		}
+	}
+	var res Result
+	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !strings.HasPrefix(strings.ToLower(line), "vless://") {
+			res.Skipped = append(res.Skipped, "не VLESS: "+schemeOf(line))
+			continue
+		}
+		srv, err := ParseLink(line)
+		if err != nil {
+			res.Skipped = append(res.Skipped, err.Error())
+			continue
+		}
+		res.Servers = append(res.Servers, srv)
+	}
+	if len(res.Servers) == 0 {
+		return res, errors.New("в подписке нет поддерживаемых серверов VLESS")
+	}
+	return res, nil
+}
+
+func schemeOf(s string) string {
+	if i := strings.Index(s, "://"); i > 0 && i < 12 {
+		return s[:i]
+	}
+	return "?"
+}
+
+func tryBase64(s string) (string, bool) {
+	var b strings.Builder
+	for _, r := range s {
+		if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.TrimRight(b.String(), "=")
+	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+		if out, err := enc.DecodeString(clean); err == nil && len(out) > 0 {
+			return string(out), true
+		}
+	}
+	return "", false
+}
+
+// ParseLink разбирает ссылку vless://.
+func ParseLink(link string) (Server, error) {
+	link = strings.TrimSpace(link)
+	if !strings.HasPrefix(strings.ToLower(link), "vless://") {
+		return Server{}, errors.New("не vless://")
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return Server{}, fmt.Errorf("некорректная ссылка: %v", err)
+	}
+	if u.User == nil || u.User.Username() == "" {
+		return Server{}, errors.New("нет UUID пользователя")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 || port > 65535 {
+		return Server{}, errors.New("некорректный порт")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return Server{}, errors.New("нет адреса сервера")
+	}
+	q := u.Query()
+	s := Server{
+		Remark:     strings.TrimSpace(u.Fragment),
+		Address:    host,
+		Port:       port,
+		ID:         u.User.Username(),
+		Flow:       q.Get("flow"),
+		Encryption: orDefault(q.Get("encryption"), "none"),
+		SNI:        orDefault(q.Get("sni"), q.Get("peer")),
+		Finger:     q.Get("fp"),
+		Host:       q.Get("host"),
+		Path:       q.Get("path"),
+		Mode:       q.Get("mode"),
+		PublicKey:  q.Get("pbk"),
+		ShortID:    q.Get("sid"),
+		SpiderX:    q.Get("spx"),
+		PQV:        q.Get("pqv"),
+		Service:    q.Get("serviceName"),
+		Authority:  q.Get("authority"),
+	}
+	if a := q.Get("alpn"); a != "" {
+		for _, p := range strings.Split(a, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				s.ALPN = append(s.ALPN, p)
+			}
+		}
+	}
+
+	switch strings.ToLower(q.Get("type")) {
+	case "", "tcp", "raw":
+		s.Network = "raw"
+		if ht := strings.ToLower(q.Get("headerType")); ht != "" && ht != "none" {
+			return Server{}, fmt.Errorf("%s: TCP с headerType=%s не поддерживается", label(s), ht)
+		}
+	case "xhttp", "splithttp":
+		s.Network = "xhttp"
+		if s.Path == "" {
+			s.Path = "/"
+		}
+		if s.Mode == "" {
+			s.Mode = "auto"
+		}
+	case "ws", "websocket":
+		s.Network = "ws"
+		if s.Path == "" {
+			s.Path = "/"
+		}
+	case "grpc", "gun":
+		s.Network = "grpc"
+		s.MultiMode = strings.EqualFold(q.Get("mode"), "multi")
+	case "httpupgrade":
+		s.Network = "httpupgrade"
+		if s.Path == "" {
+			s.Path = "/"
+		}
+	default:
+		return Server{}, fmt.Errorf("%s: транспорт %q не поддерживается", label(s), q.Get("type"))
+	}
+
+	switch sec := strings.ToLower(q.Get("security")); sec {
+	case "", "none":
+		s.Security = "none"
+	case "tls", "xtls":
+		s.Security = "tls"
+	case "reality":
+		s.Security = "reality"
+		if s.PublicKey == "" {
+			return Server{}, fmt.Errorf("%s: REALITY без publicKey (pbk)", label(s))
+		}
+		if s.Finger == "" {
+			s.Finger = "chrome"
+		}
+	default:
+		return Server{}, fmt.Errorf("%s: security=%q не поддерживается", label(s), sec)
+	}
+
+	if e := q.Get("extra"); e != "" {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(e), &m); err != nil {
+			return Server{}, fmt.Errorf("%s: параметр extra не разобран: %v", label(s), err)
+		}
+		s.Extra = m
+	}
+	return s, nil
+}
+
+func label(s Server) string {
+	if s.Remark != "" {
+		return s.Remark
+	}
+	return s.Address
+}
+
+func orDefault(v, d string) string {
+	if v == "" {
+		return d
+	}
+	return v
+}
+
+// ---------- JSON-подписки ----------
+
+func decodeJSON(b []byte) (Result, error) {
+	var items []map[string]any
+	if b[0] == '[' {
+		if err := json.Unmarshal(b, &items); err != nil {
+			return Result{}, fmt.Errorf("JSON-подписка: %w", err)
+		}
+	} else {
+		var one map[string]any
+		if err := json.Unmarshal(b, &one); err != nil {
+			return Result{}, fmt.Errorf("JSON-подписка: %w", err)
+		}
+		items = []map[string]any{one}
+	}
+	var res Result
+	for i, cfg := range items {
+		out := pickOutbound(cfg)
+		if out == nil {
+			res.Skipped = append(res.Skipped, fmt.Sprintf("конфиг #%d: нет прокси-outbound", i+1))
+			continue
+		}
+		addr, port := outboundEndpoint(out)
+		if addr == "" || port == 0 {
+			res.Skipped = append(res.Skipped, fmt.Sprintf("конфиг #%d: не найден адрес сервера", i+1))
+			continue
+		}
+		remark, _ := cfg["remarks"].(string)
+		if remark == "" {
+			remark = fmt.Sprintf("json-%d", i+1)
+		}
+		res.Servers = append(res.Servers, Server{
+			Remark: remark, Address: addr, Port: port,
+			Network: "json", Security: "json", Outbound: out,
+		})
+	}
+	if len(res.Servers) == 0 {
+		return res, errors.New("в JSON-подписке нет подходящих серверов")
+	}
+	return res, nil
+}
+
+var proxyProtocols = map[string]bool{"vless": true, "vmess": true, "trojan": true, "shadowsocks": true}
+
+func pickOutbound(cfg map[string]any) map[string]any {
+	outs, _ := cfg["outbounds"].([]any)
+	var fallback map[string]any
+	for _, o := range outs {
+		m, ok := o.(map[string]any)
+		if !ok {
+			continue
+		}
+		proto, _ := m["protocol"].(string)
+		if !proxyProtocols[proto] {
+			continue
+		}
+		if tag, _ := m["tag"].(string); tag == "proxy" {
+			return m
+		}
+		if fallback == nil {
+			fallback = m
+		}
+	}
+	return fallback
+}
+
+func outboundEndpoint(out map[string]any) (string, int) {
+	settings, _ := out["settings"].(map[string]any)
+	if settings == nil {
+		return "", 0
+	}
+	for _, key := range []string{"vnext", "servers"} {
+		if arr, ok := settings[key].([]any); ok && len(arr) > 0 {
+			if m, ok := arr[0].(map[string]any); ok {
+				return strField(m["address"]), intField(m["port"])
+			}
+		}
+	}
+	return strField(settings["address"]), intField(settings["port"])
+}
+
+func strField(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func intField(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case string:
+		i, _ := strconv.Atoi(n)
+		return i
+	}
+	return 0
+}

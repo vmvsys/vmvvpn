@@ -1,0 +1,207 @@
+package xcfg
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"vmvvpn/internal/sub"
+)
+
+const id = "11111111-2222-3333-4444-555555555555"
+
+func mustServer(t *testing.T, link string) sub.Server {
+	t.Helper()
+	s, err := sub.ParseLink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func build(t *testing.T, p Params) map[string]any {
+	t.Helper()
+	data, err := Build(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("невалидный JSON: %v\n%s", err, data)
+	}
+	return m
+}
+
+func base(t *testing.T) Params {
+	return Params{
+		Server:   mustServer(t, "vless://"+id+"@host.example:443?type=xhttp&security=reality&pbk=PUB&sni=front.example&sid=ab&path=%2Fx&mode=auto&fp=chrome#srv"),
+		TunDNS:   []string{"1.1.1.1", "8.8.8.8"},
+		LogLevel: "warning",
+	}
+}
+
+func inbound(m map[string]any) map[string]any {
+	return m["inbounds"].([]any)[0].(map[string]any)
+}
+
+func outbound(m map[string]any, tag string) map[string]any {
+	for _, o := range m["outbounds"].([]any) {
+		om := o.(map[string]any)
+		if om["tag"] == tag {
+			return om
+		}
+	}
+	return nil
+}
+
+func TestTunInbound(t *testing.T) {
+	m := build(t, base(t))
+	in := inbound(m)
+	if in["protocol"] != "tun" {
+		t.Fatalf("protocol = %v", in["protocol"])
+	}
+	st := in["settings"].(map[string]any)
+	if st["name"] != TunName {
+		t.Fatalf("name = %v", st["name"])
+	}
+	if st["autoOutboundsInterface"] != "auto" {
+		t.Fatalf("autoOutboundsInterface = %v", st["autoOutboundsInterface"])
+	}
+	routes, _ := st["autoSystemRoutingTable"].([]any)
+	if len(routes) != 2 {
+		t.Fatalf("autoSystemRoutingTable = %v", st["autoSystemRoutingTable"])
+	}
+	if _, ok := st["autoSystemWfpBlockLeak"]; ok {
+		t.Fatal("WFP не должен включаться по умолчанию")
+	}
+	sn := in["sniffing"].(map[string]any)
+	if sn["routeOnly"] != true {
+		t.Fatalf("routeOnly = %v", sn["routeOnly"])
+	}
+}
+
+func TestWFPOptIn(t *testing.T) {
+	p := base(t)
+	p.BlockDNSLeak = true
+	st := inbound(build(t, p))["settings"].(map[string]any)
+	if _, ok := st["autoSystemWfpBlockLeak"]; !ok {
+		t.Fatal("autoSystemWfpBlockLeak должен быть при BlockDNSLeak")
+	}
+}
+
+func TestOutboundXHTTPReality(t *testing.T) {
+	m := build(t, base(t))
+	o := outbound(m, "proxy")
+	if o == nil || o["protocol"] != "vless" {
+		t.Fatalf("outbound proxy: %v", o)
+	}
+	ss := o["streamSettings"].(map[string]any)
+	if ss["network"] != "xhttp" || ss["security"] != "reality" {
+		t.Fatalf("streamSettings: %v", ss)
+	}
+	xs := ss["xhttpSettings"].(map[string]any)
+	if xs["path"] != "/x" {
+		t.Fatalf("xhttpSettings: %v", xs)
+	}
+	rs := ss["realitySettings"].(map[string]any)
+	if rs["publicKey"] != "PUB" || rs["serverName"] != "front.example" || rs["shortId"] != "ab" {
+		t.Fatalf("realitySettings: %v", rs)
+	}
+}
+
+func TestMethodKeyVariant(t *testing.T) {
+	p := base(t)
+	p.Server = mustServer(t, "vless://"+id+"@host.example:443?type=tcp&security=tls&sni=host.example#x")
+	ss := outbound(build(t, p), "proxy")["streamSettings"].(map[string]any)
+	if _, ok := ss["method"]; ok {
+		t.Fatalf("без UseMethodKey ключа method быть не должно: %v", ss)
+	}
+	p.UseMethodKey = true
+	ss = outbound(build(t, p), "proxy")["streamSettings"].(map[string]any)
+	if _, ok := ss["method"]; !ok {
+		t.Fatalf("с UseMethodKey ожидался ключ method: %v", ss)
+	}
+	if _, ok := ss["network"]; ok {
+		t.Fatalf("с UseMethodKey ключа network быть не должно: %v", ss)
+	}
+}
+
+func TestReplacedAddressKeepsSNI(t *testing.T) {
+	p := Params{
+		Server:      mustServer(t, "vless://"+id+"@vpn.example.org:443?type=tcp&security=tls#x"), // sni не задан
+		ConnectAddr: "203.0.113.7",
+		TunDNS:      []string{"1.1.1.1"},
+	}
+	o := outbound(build(t, p), "proxy")
+	raw, _ := json.Marshal(o)
+	s := string(raw)
+	if !strings.Contains(s, "203.0.113.7") {
+		t.Fatalf("адрес не подменён: %s", s)
+	}
+	if !strings.Contains(s, `"serverName":"vpn.example.org"`) {
+		t.Fatalf("SNI должен остаться исходным именем: %s", s)
+	}
+}
+
+func TestRoutingRules(t *testing.T) {
+	p := base(t)
+	p.BypassRU = true
+	p.BypassDomains = []string{"domain:ru", "domain:su"}
+	p.IPv6Block = true
+	p.BlockQUIC = true
+	raw, _ := json.Marshal(build(t, p)["routing"])
+	s := string(raw)
+	for _, want := range []string{"geoip:private", "domain:ru", "geoip:ru", `"::/0"`, `"udp"`, "443"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("в маршрутах нет %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestNoGeoDropsGeoRules(t *testing.T) {
+	p := base(t)
+	p.BypassRU = true
+	p.BypassDomains = []string{"domain:ru"}
+	p.NoGeo = true
+	raw, _ := json.Marshal(build(t, p)["routing"])
+	// geoip:private встроен в ядро Xray и не требует geoip.dat, его оставляем.
+	cleaned := strings.ReplaceAll(string(raw), "geoip:private", "")
+	if strings.Contains(cleaned, "geoip:") || strings.Contains(cleaned, "geosite:") {
+		t.Fatalf("при NoGeo не должно быть geoip/geosite (кроме geoip:private): %s", raw)
+	}
+}
+
+func TestBypassOffMeansNoDirectRU(t *testing.T) {
+	p := base(t)
+	p.BypassRU = false
+	raw, _ := json.Marshal(build(t, p)["routing"])
+	if strings.Contains(string(raw), "geoip:ru") {
+		t.Fatalf("bypass_ru выключен, но geoip:ru есть: %s", raw)
+	}
+}
+
+func TestJSONOutboundPassthrough(t *testing.T) {
+	body := `{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"j.example","port":443,"users":[{"id":"` + id + `","encryption":"none"}]}]},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{}}}]}`
+	res, err := sub.Decode([]byte(body))
+	if err != nil || len(res.Servers) != 1 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	p := Params{Server: res.Servers[0], ConnectAddr: "198.51.100.9", TunDNS: []string{"1.1.1.1"}}
+	o := outbound(build(t, p), "proxy")
+	raw, _ := json.Marshal(o)
+	s := string(raw)
+	if !strings.Contains(s, "198.51.100.9") || !strings.Contains(s, `"serverName":"j.example"`) {
+		t.Fatalf("json-outbound: %s", s)
+	}
+}
+
+func TestIsIP(t *testing.T) {
+	for _, s := range []string{"1.2.3.4", "2001:db8::1", "[2001:db8::1]"} {
+		if !IsIP(s) {
+			t.Errorf("%s должен быть IP", s)
+		}
+	}
+	if IsIP("example.com") {
+		t.Error("example.com — не IP")
+	}
+}

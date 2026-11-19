@@ -1,0 +1,15 @@
+# бинарники и зависимости сборки (скачиваются build.sh)
+/deps/cache/
+/dist/
+/internal/payload/payload.zip
+*.exe
+*.dll
+*.dat
+# секреты и данные
+settings.json
+subscription.cache
+rules.cache*
+state.json
+*.log
+*.log.1
+.DS_Store

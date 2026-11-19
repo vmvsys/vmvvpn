@@ -1,0 +1,27 @@
+{
+  "subscription_url": "",
+  "refresh_minutes": 360,
+  "preferred_server": "",
+  "bypass_ru": true,
+  "bypass_domains": [
+    "domain:ru",
+    "domain:su",
+    "domain:xn--p1ai",
+    "domain:yandex.net",
+    "domain:yandex.com",
+    "domain:yastatic.net",
+    "domain:vk.com",
+    "domain:vkuser.net",
+    "domain:userapi.com"
+  ],
+  "ipv6": "block",
+  "block_quic": true,
+  "block_dns_leak": false,
+  "tun_dns": [
+    "1.1.1.1",
+    "8.8.8.8"
+  ],
+  "server_resolver": "",
+  "probe_url": "https://www.gstatic.com/generate_204",
+  "log_level": "warning"
+}

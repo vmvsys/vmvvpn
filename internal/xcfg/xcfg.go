@@ -1,0 +1,295 @@
+// Package xcfg собирает конфигурацию Xray с TUN-входом для Windows.
+package xcfg
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+
+	"vmvvpn/internal/sub"
+)
+
+// TunName — имя адаптера Wintun. Существующий адаптер с таким именем переиспользуется.
+const TunName = "vmvvpn"
+
+// Params — всё, что нужно для сборки конфига.
+type Params struct {
+	Server sub.Server
+	// ConnectAddr — IP, к которому подключаемся (результат разрешения имени сервера заранее,
+	// чтобы не зависеть от DNS внутри туннеля). Пусто — используется адрес из подписки.
+	ConnectAddr string
+
+	BypassRU      bool
+	BypassDomains []string
+	NoGeo         bool // не использовать geoip.dat (запасной вариант, если файл не читается)
+	IPv6Block     bool
+	BlockQUIC     bool
+	BlockDNSLeak  bool
+	TunDNS        []string
+	LogLevel      string
+
+	// UseMethodKey — писать ключ транспорта как "method" вместо "network"
+	// (в новейших версиях Xray документация переименовала поле).
+	UseMethodKey bool
+}
+
+// Build возвращает JSON конфигурации Xray.
+func Build(p Params) ([]byte, error) {
+	out, err := buildOutbound(p)
+	if err != nil {
+		return nil, err
+	}
+	level := p.LogLevel
+	if level == "" {
+		level = "warning"
+	}
+	cfg := map[string]any{
+		"log":      map[string]any{"loglevel": level},
+		"inbounds": []any{tunInbound(p)},
+		"outbounds": []any{
+			out,
+			map[string]any{"tag": "direct", "protocol": "freedom"},
+			map[string]any{"tag": "block", "protocol": "blackhole"},
+		},
+		"routing": map[string]any{
+			"domainStrategy": "AsIs",
+			"rules":          rules(p),
+		},
+	}
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
+func tunInbound(p Params) map[string]any {
+	dns := p.TunDNS
+	if len(dns) == 0 {
+		dns = []string{"1.1.1.1", "8.8.8.8"}
+	}
+	settings := map[string]any{
+		"name":                   TunName,
+		"desc":                   "VMVVPN",
+		"mtu":                    1500,
+		"gateway":                []string{"198.18.0.1/16", "fc00::1/64"},
+		"dns":                    dns,
+		"autoSystemRoutingTable": []string{"0.0.0.0/0", "::/0"},
+		"autoOutboundsInterface": "auto",
+	}
+	if p.BlockDNSLeak {
+		settings["autoSystemWfpBlockLeak"] = []string{"dns", "misconfigtun"}
+	}
+	return map[string]any{
+		"tag":      "tun-in",
+		"protocol": "tun",
+		"settings": settings,
+		"sniffing": map[string]any{
+			"enabled":      true,
+			"destOverride": []string{"http", "tls", "quic"},
+			"routeOnly":    true,
+		},
+	}
+}
+
+func rules(p Params) []any {
+	var r []any
+	r = append(r, map[string]any{"type": "field", "ip": []string{"geoip:private"}, "outboundTag": "direct"})
+	if p.BypassRU {
+		if len(p.BypassDomains) > 0 {
+			r = append(r, map[string]any{"type": "field", "domain": p.BypassDomains, "outboundTag": "direct"})
+		}
+		if !p.NoGeo {
+			r = append(r, map[string]any{"type": "field", "ip": []string{"geoip:ru"}, "outboundTag": "direct"})
+		}
+	}
+	if p.IPv6Block {
+		r = append(r, map[string]any{"type": "field", "ip": []string{"::/0"}, "outboundTag": "block"})
+	}
+	if p.BlockQUIC {
+		r = append(r, map[string]any{"type": "field", "network": "udp", "port": "443", "outboundTag": "block"})
+	}
+	return r
+}
+
+func streamKey(p Params) string {
+	if p.UseMethodKey {
+		return "method"
+	}
+	return "network"
+}
+
+func buildOutbound(p Params) (map[string]any, error) {
+	s := p.Server
+	connect := p.ConnectAddr
+	if connect == "" {
+		connect = s.Address
+	}
+	replaced := connect != s.Address
+
+	if s.Network == "json" {
+		return rawOutbound(s, connect, replaced)
+	}
+	if s.ID == "" {
+		return nil, errors.New("у сервера нет UUID")
+	}
+
+	user := map[string]any{"id": s.ID, "encryption": orDefault(s.Encryption, "none"), "level": 0}
+	if s.Flow != "" {
+		user["flow"] = s.Flow
+	}
+	stream := map[string]any{streamKey(p): s.Network}
+
+	// Имя для SNI/Host: если подключаемся по IP, исходное имя нужно сохранить.
+	nameForTLS := s.SNI
+	if nameForTLS == "" && replaced {
+		nameForTLS = s.Address
+	}
+
+	switch s.Security {
+	case "reality":
+		rs := map[string]any{
+			"serverName":  s.SNI,
+			"fingerprint": orDefault(s.Finger, "chrome"),
+			"publicKey":   s.PublicKey,
+			"shortId":     s.ShortID,
+		}
+		if s.SpiderX != "" {
+			rs["spiderX"] = s.SpiderX
+		}
+		if s.PQV != "" {
+			rs["mldsa65Verify"] = s.PQV
+		}
+		stream["security"] = "reality"
+		stream["realitySettings"] = rs
+	case "tls":
+		ts := map[string]any{}
+		if nameForTLS != "" {
+			ts["serverName"] = nameForTLS
+		}
+		if s.Finger != "" {
+			ts["fingerprint"] = s.Finger
+		}
+		if len(s.ALPN) > 0 {
+			ts["alpn"] = s.ALPN
+		}
+		stream["security"] = "tls"
+		stream["tlsSettings"] = ts
+	default:
+		stream["security"] = "none"
+	}
+
+	hostHeader := s.Host
+	if hostHeader == "" && replaced {
+		hostHeader = s.Address
+	}
+
+	switch s.Network {
+	case "raw":
+		// без дополнительных настроек
+	case "xhttp":
+		xs := map[string]any{"path": orDefault(s.Path, "/"), "mode": orDefault(s.Mode, "auto")}
+		if hostHeader != "" {
+			xs["host"] = hostHeader
+		}
+		if len(s.Extra) > 0 {
+			xs["extra"] = s.Extra
+		}
+		stream["xhttpSettings"] = xs
+	case "ws":
+		ws := map[string]any{"path": orDefault(s.Path, "/")}
+		if hostHeader != "" {
+			ws["headers"] = map[string]any{"Host": hostHeader}
+		}
+		stream["wsSettings"] = ws
+	case "grpc":
+		gs := map[string]any{"serviceName": s.Service, "multiMode": s.MultiMode}
+		if s.Authority != "" {
+			gs["authority"] = s.Authority
+		}
+		stream["grpcSettings"] = gs
+	case "httpupgrade":
+		hs := map[string]any{"path": orDefault(s.Path, "/")}
+		if hostHeader != "" {
+			hs["host"] = hostHeader
+		}
+		stream["httpupgradeSettings"] = hs
+	default:
+		return nil, fmt.Errorf("транспорт %q не поддерживается", s.Network)
+	}
+
+	return map[string]any{
+		"tag":      "proxy",
+		"protocol": "vless",
+		"settings": map[string]any{
+			"vnext": []any{map[string]any{
+				"address": connect,
+				"port":    s.Port,
+				"users":   []any{user},
+			}},
+		},
+		"streamSettings": stream,
+	}, nil
+}
+
+// rawOutbound использует готовый outbound из JSON-подписки, подменяя адрес на IP.
+func rawOutbound(s sub.Server, connect string, replaced bool) (map[string]any, error) {
+	if s.Outbound == nil {
+		return nil, errors.New("в JSON-подписке нет outbound")
+	}
+	// глубокая копия через JSON, чтобы не менять исходные данные
+	raw, err := json.Marshal(s.Outbound)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	out["tag"] = "proxy"
+	if replaced {
+		setAddress(out, connect)
+		fillServerName(out, s.Address)
+	}
+	return out, nil
+}
+
+func setAddress(out map[string]any, ip string) {
+	settings, _ := out["settings"].(map[string]any)
+	if settings == nil {
+		return
+	}
+	for _, key := range []string{"vnext", "servers"} {
+		if arr, ok := settings[key].([]any); ok && len(arr) > 0 {
+			if m, ok := arr[0].(map[string]any); ok {
+				m["address"] = ip
+				return
+			}
+		}
+	}
+	if _, ok := settings["address"]; ok {
+		settings["address"] = ip
+	}
+}
+
+func fillServerName(out map[string]any, name string) {
+	stream, _ := out["streamSettings"].(map[string]any)
+	if stream == nil {
+		return
+	}
+	for _, key := range []string{"tlsSettings", "realitySettings"} {
+		if m, ok := stream[key].(map[string]any); ok {
+			if v, _ := m["serverName"].(string); v == "" {
+				m["serverName"] = name
+			}
+		}
+	}
+}
+
+func orDefault(v, d string) string {
+	if v == "" {
+		return d
+	}
+	return v
+}
+
+// IsIP сообщает, является ли строка IP-адресом.
+func IsIP(s string) bool { return net.ParseIP(strings.Trim(s, "[]")) != nil }

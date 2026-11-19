@@ -1,0 +1,72 @@
+package settings
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadMissingGivesDefaults(t *testing.T) {
+	s, err := Load(filepath.Join(t.TempDir(), "nope.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Default()
+	if s.RefreshMinutes != d.RefreshMinutes || !s.BypassRU || s.IPv6 != "block" || s.ProbeURL == "" {
+		t.Fatalf("умолчания: %+v", s)
+	}
+}
+
+func TestRoundTripAndBOM(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.json")
+	s := Default()
+	s.SubscriptionURL = "https://x.example/sub"
+	s.PreferredServer = "NL"
+	if err := Save(p, s); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(p)
+	if err := os.WriteFile(p, append([]byte("\xEF\xBB\xBF"), raw...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SubscriptionURL != s.SubscriptionURL || got.PreferredServer != "NL" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestNormalizeFixesBadValues(t *testing.T) {
+	s := Settings{RefreshMinutes: -5, IPv6: "weird", LogLevel: "loud"}
+	s.Normalize()
+	if s.RefreshMinutes <= 0 || (s.IPv6 != "block" && s.IPv6 != "proxy") || s.ProbeURL == "" || len(s.TunDNS) == 0 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestBrokenJSONReturnsDefaultsAndError(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.json")
+	_ = os.WriteFile(p, []byte("{not json"), 0o600)
+	s, err := Load(p)
+	if err == nil {
+		t.Fatal("ожидалась ошибка")
+	}
+	if s.RefreshMinutes == 0 {
+		t.Fatal("при ошибке нужны настройки по умолчанию")
+	}
+}
+
+func TestWriteFileAtomicOverwrites(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "sub", "f.txt")
+	for _, c := range []string{"one", "two"} {
+		if err := WriteFileAtomic(p, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, _ := os.ReadFile(p)
+	if string(b) != "two" {
+		t.Fatalf("%q", b)
+	}
+}
