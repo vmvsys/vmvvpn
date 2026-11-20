@@ -128,10 +128,32 @@ func RegisterAutostart(exe string) error {
 		return err
 	}
 	defer k.Close()
-	return k.SetStringValue(RunValue, `"`+exe+`" ui`)
+	if err := k.SetStringValue(RunValue, `"`+exe+`" ui`); err != nil {
+		return err
+	}
+	// второй путь на случай, если Windows или «чистильщик» отключит запись реестра: ярлык в папке «Автозагрузка».
+	// Два запуска не страшны: значок один на пользователя (mutex), второй экземпляр сразу завершается.
+	if p := startupShortcutPath(); p != "" {
+		if _, err := os.Stat(p); err != nil {
+			_ = makeShortcutAt(p, exe, "ui")
+		}
+	}
+	return nil
+}
+
+// startupShortcutPath — ярлык в папке автозагрузки текущего пользователя.
+func startupShortcutPath() string {
+	appData := os.Getenv("APPDATA")
+	if appData == "" {
+		return ""
+	}
+	return filepath.Join(appData, `Microsoft\Windows\Start Menu\Programs\Startup`, startMenuShortcutFn)
 }
 
 func removeAutostart() {
+	if p := startupShortcutPath(); p != "" {
+		_ = os.Remove(p)
+	}
 	if k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE); err == nil {
 		_ = k.DeleteValue(RunValue)
 		k.Close()
@@ -432,9 +454,12 @@ func shortcutPath() string {
 	return filepath.Join(pd, `Microsoft\Windows\Start Menu\Programs`, startMenuShortcutFn)
 }
 
-func makeShortcut(exe string) error {
-	script := fmt.Sprintf(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath='%s'; $s.Arguments='ui --show'; $s.WorkingDirectory='%s'; $s.IconLocation='%s,0'; $s.Description='VMVVPN'; $s.Save()`,
-		shortcutPath(), exe, filepath.Dir(exe), exe)
+func makeShortcut(exe string) error { return makeShortcutAt(shortcutPath(), exe, "ui --show") }
+
+// makeShortcutAt создаёт ярлык на exe с аргументами (через Windows Script Host).
+func makeShortcutAt(path, exe, args string) error {
+	script := fmt.Sprintf(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath='%s'; $s.Arguments='%s'; $s.WorkingDirectory='%s'; $s.IconLocation='%s,0'; $s.Description='VMVVPN'; $s.Save()`,
+		path, exe, args, filepath.Dir(exe), exe)
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	out, err := cmd.CombinedOutput()

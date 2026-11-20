@@ -144,6 +144,17 @@ func CollectDiagnostics(ctx context.Context, version string, call ServiceCall) s
 		b.WriteString(redact(r.out))
 	}
 
+	section("Журнал значка (автозапуск, закрепление в трее)")
+	if raw, err := os.ReadFile(uiLogPath()); err == nil {
+		lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
+		if len(lines) > 80 {
+			lines = lines[len(lines)-80:]
+		}
+		b.WriteString(redact(strings.Join(lines, "\n")))
+	} else {
+		b.WriteString("[файла нет: значок ещё не запускался с этой версией]")
+	}
+
 	section("Журнал службы (последние строки)")
 	b.WriteString(redact(get("/log?lines=400")))
 	section("Журнал Xray (последние строки)")

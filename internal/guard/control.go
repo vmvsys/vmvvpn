@@ -45,6 +45,7 @@ func (g *Guard) SaveSettings(s settings.Settings) error {
 	g.update(func(st *State) {
 		st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
 		st.SubURLSet = s.SubscriptionURL != ""
+		st.IPv6Mode = ipv6Mode(s)
 	})
 	signal(g.wake)
 	signal(g.kick)

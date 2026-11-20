@@ -26,10 +26,14 @@ type Params struct {
 	BypassDomains []string
 	NoGeo         bool // не использовать geoip.dat (запасной вариант, если файл не читается)
 	IPv6Block     bool
-	BlockQUIC     bool
-	BlockDNSLeak  bool
-	TunDNS        []string
-	LogLevel      string
+	// IPv6Unusable — у компьютера нет рабочего IPv6 (нет глобального адреса или шлюза). Тогда IPv6 не заводится
+	// в TUN совсем: приложения получают мгновенный отказ и сразу переходят на IPv4, а не зависают на «принятом»
+	// туннелем соединении. Само по себе означает и блокировку IPv6.
+	IPv6Unusable bool
+	BlockQUIC    bool
+	BlockDNSLeak bool
+	TunDNS       []string
+	LogLevel     string
 
 	// Rules — скомпилированный конфиг Shadowrocket. Если задан, он полностью определяет маршрутизацию и DNS
 	// (настройки BypassRU, BypassDomains, IPv6Block, BlockQUIC тогда не используются).
@@ -84,13 +88,18 @@ func tunInbound(p Params) map[string]any {
 	if len(dns) == 0 {
 		dns = []string{"1.1.1.1", "8.8.8.8"}
 	}
+	gateway := []string{"198.18.0.1/16", "fc00::1/64"}
+	routes := []string{"0.0.0.0/0", "::/0"}
+	if p.IPv6Unusable {
+		gateway, routes = gateway[:1], routes[:1]
+	}
 	settings := map[string]any{
 		"name":                   TunName,
 		"desc":                   "VMVVPN",
 		"mtu":                    1500,
-		"gateway":                []string{"198.18.0.1/16", "fc00::1/64"},
+		"gateway":                gateway,
 		"dns":                    dns,
-		"autoSystemRoutingTable": []string{"0.0.0.0/0", "::/0"},
+		"autoSystemRoutingTable": routes,
 		"autoOutboundsInterface": "auto",
 	}
 	if p.BlockDNSLeak {

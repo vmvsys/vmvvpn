@@ -27,3 +27,5 @@ func desktopDir() string {
 }
 
 func revealFile(path string) {}
+
+func uiLogPath() string { return filepath.Join(os.TempDir(), "vmvvpn-ui.log") }

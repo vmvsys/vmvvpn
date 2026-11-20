@@ -28,15 +28,3 @@ type WindowOptions struct {
 	X, Y, W, H int
 	Dark       bool
 }
-
-// PopupHostOptions — параметры постоянного окна у трея.
-type PopupHostOptions struct {
-	URL  string
-	W, H int
-	Dark bool
-}
-
-// RunPopupHost доступен только в Windows.
-func RunPopupHost(o PopupHostOptions) error {
-	return errors.New("окно доступно только в Windows")
-}

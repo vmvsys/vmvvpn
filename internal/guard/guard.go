@@ -152,7 +152,7 @@ func (g *Guard) rulesOptions() rules.Options {
 	}
 	codes := g.geo
 	g.geoMu.Unlock()
-	opt := rules.Options{IPv6Block: s.IPv6 == "block", BlockQUIC: s.BlockQUIC, FallbackDNS: s.TunDNS}
+	opt := rules.Options{IPv6Block: ipv6Blocked(s), BlockQUIC: s.BlockQUIC, FallbackDNS: s.TunDNS}
 	if codes != nil {
 		opt.GeoIPKnown = func(c string) bool { return codes[c] }
 	}
@@ -224,6 +224,7 @@ func (g *Guard) Run(ctx context.Context) {
 		g.update(func(st *State) {
 			st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
 			st.SubURLSet = s.SubscriptionURL != ""
+			st.IPv6Mode = ipv6Mode(s)
 		})
 		if !s.Enabled {
 			g.update(func(st *State) {
@@ -341,6 +342,22 @@ func (g *Guard) idle(ctx context.Context) {
 	}
 }
 
+// ipv6Usable определяет, есть ли у компьютера работающий выход в IPv6 (в тестах подменяется).
+var ipv6Usable = netfetch.HasGlobalIPv6
+
+// ipv6Blocked: IPv6 блокируется, если так выбрано в настройках или если рабочего IPv6 у компьютера нет.
+func ipv6Mode(s settings.Settings) string {
+	switch {
+	case s.IPv6 == "block":
+		return "block"
+	case !ipv6Usable():
+		return "block-auto"
+	}
+	return "allow"
+}
+
+func ipv6Blocked(s settings.Settings) bool { return s.IPv6 == "block" || !ipv6Usable() }
+
 // ParamsFrom собирает параметры генератора конфига из настроек.
 func ParamsFrom(s settings.Settings, srv sub.Server, connect string, r *rules.Compiled) xcfg.Params {
 	return xcfg.Params{
@@ -348,7 +365,8 @@ func ParamsFrom(s settings.Settings, srv sub.Server, connect string, r *rules.Co
 		ConnectAddr:   connect,
 		BypassRU:      s.BypassRU,
 		BypassDomains: s.BypassDomains,
-		IPv6Block:     s.IPv6 == "block",
+		IPv6Block:     ipv6Blocked(s),
+		IPv6Unusable:  !ipv6Usable(),
 		BlockQUIC:     s.BlockQUIC,
 		BlockDNSLeak:  s.BlockDNSLeak,
 		TunDNS:        s.TunDNS,
@@ -546,6 +564,15 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 		}
 	}
 	activeRules := g.rules.Active()
+	if activeRules != nil && !activeRules.IPv6Block && ipv6Blocked(s) && s.RulesURL != "" {
+		// правила были собраны, когда IPv6 ещё считался рабочим: пересобираем из сохранённой копии с блокировкой
+		g.logf("IPv6 недоступен — правила пересобираются с блокировкой IPv6")
+		g.rules.LoadCached(ctx, s.RulesURL)
+		activeRules = g.rules.Active()
+	}
+	if !ipv6Usable() {
+		g.logf("рабочего IPv6 у компьютера нет: IPv6 в туннель не заводится, DNS не отдаёт AAAA (приложения используют IPv4)")
+	}
 	cfgPath, cfgKey, err := g.prepareConfig(ctx, s, srv, connect, activeRules)
 	if err != nil {
 		g.fail(err.Error())

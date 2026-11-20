@@ -24,6 +24,7 @@ import (
 	"vmvvpn/assets"
 	"vmvvpn/internal/api"
 	"vmvvpn/internal/guard"
+	"vmvvpn/internal/installer"
 )
 
 // TrayOptions — параметры запуска значка.
@@ -72,27 +73,25 @@ type tray struct {
 	client *http.Client
 	self   string
 
-	mu        sync.Mutex
-	state     guard.State
-	online    bool
-	icon      string
-	tooltip   string
-	toggle    *systray.MenuItem
-	mainWin   *exec.Cmd
-	host      *exec.Cmd // постоянный скрытый процесс быстрого окна
-	hostFails []time.Time
-	edgePopup *exec.Cmd // запасной вариант: быстрое окно через Edge
-	quitting  bool
+	mu      sync.Mutex
+	state   guard.State
+	online  bool
+	icon    string
+	tooltip string
+	toggle  *systray.MenuItem
+	mainWin *exec.Cmd
 }
 
 // RunTray запускает значок: один экземпляр на пользователя, значок в трее, окна — дочерними процессами.
 func RunTray(o TrayOptions) error {
+	uiLog("запуск значка: версия %s, аргументы %v", o.Version, os.Args[1:])
 	name, _ := windows.UTF16PtrFromString(mutexName)
 	h, err := windows.CreateMutex(nil, false, name)
 	if err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return err
 	}
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		uiLog("значок уже запущен, этот экземпляр завершается")
 		// значок уже работает: просто показываем окно
 		if o.Show {
 			_ = activateExisting(false)
@@ -119,8 +118,28 @@ func RunTray(o TrayOptions) error {
 	_ = os.WriteFile(uiInfoPath(), info, 0o600)
 	defer os.Remove(uiInfoPath())
 
+	// Автозапуск самовосстанавливается: если запись в реестре или ярлык пропали (чистка автозагрузки, обновление),
+	// значок при каждом запуске из папки программы пишет их заново.
+	if installer.RunningFromInstallDir() {
+		if err := installer.RegisterAutostart(self); err != nil {
+			uiLog("не удалось обновить автозапуск: %v", err)
+		}
+	}
+	go func() {
+		// значок попадает в скрытую область панели задач; закрепляем его на видном месте (после первого показа)
+		for i := 0; i < 10; i++ {
+			time.Sleep(3 * time.Second)
+			if promoteTrayIcon(self) {
+				uiLog("значок закреплён на панели задач")
+				return
+			}
+		}
+	}()
+
 	enableDarkMenus()
+	uiLog("значок запущен, порт интерфейса %d", t.srv.Port)
 	systray.Run(t.onReady, func() {})
+	uiLog("значок закрыт")
 	return nil
 }
 
@@ -136,8 +155,8 @@ func (t *tray) onReady() {
 	systray.AddSeparator()
 	quit := systray.AddMenuItem("Выйти из значка", "Значок закроется, а VPN продолжит работать")
 
-	// левый клик — маленькое окно у трея; правый — меню (по умолчанию)
-	systray.SetOnTapped(t.togglePopup)
+	// левый клик — сразу главное окно; правый — меню (по умолчанию)
+	systray.SetOnTapped(func() { t.openMain(false) })
 
 	go func() {
 		for {
@@ -160,7 +179,6 @@ func (t *tray) onReady() {
 		}
 	}()
 	go t.pollLoop()
-	t.startHost()
 
 	if t.o.Show {
 		go func() { time.Sleep(300 * time.Millisecond); t.openMain(false) }()
@@ -344,123 +362,11 @@ func (t *tray) edgeFallback(kind, urlStr string, x, y, w, h int) *exec.Cmd {
 	}
 	args := []string{"--app=" + urlStr, "--user-data-dir=" + filepath.Join(localAppData(), "edge"),
 		"--no-first-run", "--no-default-browser-check", fmt.Sprintf("--window-size=%d,%d", w, h)}
-	if kind == "popup" {
-		args = append(args, fmt.Sprintf("--window-position=%d,%d", x-w/2, y-h-12))
-	}
 	cmd := exec.Command(edgeExe, args...)
 	if cmd.Start() != nil {
 		return nil
 	}
 	return cmd
-}
-
-// ---------- быстрое окно у трея ----------
-
-const (
-	popupW = 340
-	popupH = 380
-)
-
-// startHost запускает постоянный скрытый процесс быстрого окна. Он прогревает WebView2 заранее,
-// поэтому щелчок по значку показывает окно мгновенно. Если процесс падает, его перезапускают
-// (не чаще 3 раз за минуту), а пока его нет, окно открывается через Edge.
-func (t *tray) startHost() {
-	ClosePopupHost() // хозяин от прежнего значка держит устаревший токен
-	for i := 0; i < 20 && PopupHostWindow() != 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.mu.Lock()
-	if t.quitting {
-		t.mu.Unlock()
-		return
-	}
-	now := time.Now()
-	recent := t.hostFails[:0]
-	for _, f := range t.hostFails {
-		if now.Sub(f) < time.Minute {
-			recent = append(recent, f)
-		}
-	}
-	t.hostFails = recent
-	if len(t.hostFails) >= 3 {
-		t.mu.Unlock()
-		return // не получается: остаётся запасной путь через Edge
-	}
-	t.mu.Unlock()
-
-	u := t.srv.URL("/popup.html", nil)
-	cmd := exec.Command(t.self, "window", "--kind", "popuphost", "--url", u,
-		"--w", strconv.Itoa(popupW), "--h", strconv.Itoa(popupH), "--dark", strconv.FormatBool(SystemDark()))
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Start(); err != nil {
-		t.mu.Lock()
-		t.hostFails = append(t.hostFails, time.Now())
-		t.mu.Unlock()
-		return
-	}
-	t.mu.Lock()
-	t.host = cmd
-	t.mu.Unlock()
-	go func() {
-		err := cmd.Wait()
-		t.mu.Lock()
-		if t.host == cmd {
-			t.host = nil
-		}
-		quitting := t.quitting
-		if err != nil {
-			t.hostFails = append(t.hostFails, time.Now())
-		}
-		t.mu.Unlock()
-		if !quitting {
-			time.Sleep(2 * time.Second)
-			t.startHost()
-		}
-	}()
-}
-
-func (t *tray) stopHost() {
-	t.mu.Lock()
-	t.quitting = true
-	cmd := t.host
-	t.mu.Unlock()
-	ClosePopupHost()
-	if cmd != nil && cmd.Process != nil {
-		go func() { time.Sleep(500 * time.Millisecond); _ = cmd.Process.Kill() }()
-	}
-}
-
-// togglePopup — левый щелчок по значку: показать быстрое окно у значка или спрятать, если оно открыто.
-func (t *tray) togglePopup() {
-	if TogglePopup() {
-		return
-	}
-	// хозяин не запущен (нет WebView2 или он упал): открываем страницу через Edge
-	t.mu.Lock()
-	cmd := t.edgePopup
-	t.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-		t.mu.Lock()
-		t.edgePopup = nil
-		t.mu.Unlock()
-		return
-	}
-	x, y := CursorPos()
-	u := t.srv.URL("/popup.html", nil)
-	if c := t.edgeFallback("popup", u, x, y, popupW, popupH); c != nil {
-		t.mu.Lock()
-		t.edgePopup = c
-		t.mu.Unlock()
-		go func() {
-			_ = c.Wait()
-			t.mu.Lock()
-			if t.edgePopup == c {
-				t.edgePopup = nil
-			}
-			t.mu.Unlock()
-		}()
-	}
 }
 
 func (t *tray) openMain(settings bool) {

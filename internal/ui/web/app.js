@@ -53,6 +53,7 @@
     $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
     $('setup-card').hidden = d.phase !== 'unconfigured';
     $('footer').textContent = s.version ? 'VMVVPN ' + s.version : '';
+    const v6 = $('ipv6'); if (v6) v6.title = s.ipv6_mode === 'block-auto' ? 'У вашего провайдера нет рабочего IPv6: он отключён автоматически' : 'Меньше сбоев в некоторых сетях';
     $('ver').textContent = s.version ? 'версия ' + s.version : '';
     if (view === 'settings') { renderRulesInfo(); renderGeo(); }
   }

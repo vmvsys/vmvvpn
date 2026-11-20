@@ -157,7 +157,7 @@ func TestStaticAssetsPresent(t *testing.T) {
 	c := jarClient()
 	get(t, c, s.URL("/", nil), nil)
 	base := "http://127.0.0.1:" + itoa(s.Port)
-	for _, p := range []string{"/", "/popup.html", "/app.css", "/app.js", "/common.js", "/popup.js"} {
+	for _, p := range []string{"/", "/app.css", "/app.js", "/common.js"} {
 		if code, _ := get(t, c, base+p, nil); code != 200 {
 			t.Errorf("%s → %d", p, code)
 		}

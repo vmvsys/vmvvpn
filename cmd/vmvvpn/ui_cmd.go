@@ -30,7 +30,6 @@ func cmdUI(args []string) error {
 		}
 		fmt.Println("Макет интерфейса:")
 		fmt.Println("  главное окно:", s.URL("/", nil))
-		fmt.Println("  у трея:      ", s.URL("/popup.html", nil))
 		fmt.Println("Параметры: state=on|off|connecting|retry|error|unconfigured|udpfail, theme=dark|light, view=settings, mica=1")
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, os.Interrupt, syscall.SIGTERM)

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"vmvvpn/internal/settings"
+	"vmvvpn/internal/sub"
 
 	"vmvvpn/internal/geo"
 )
@@ -109,5 +111,24 @@ func TestPingServerAndExitIP(t *testing.T) {
 	ip, ok := exitIPHTTP(t.Context())
 	if !ok || ip.String() != "203.0.113.9" {
 		t.Fatalf("внешний IP: %v %v", ip, ok)
+	}
+}
+
+func TestIPv6BlockedWhenUnusable(t *testing.T) {
+	old := ipv6Usable
+	defer func() { ipv6Usable = old }()
+	s := settings.Default()
+	s.IPv6 = "proxy"
+	ipv6Usable = func() bool { return true }
+	if ipv6Blocked(s) {
+		t.Fatal("при рабочем IPv6 и выбранной настройке «разрешить» блокировки быть не должно")
+	}
+	ipv6Usable = func() bool { return false }
+	if !ipv6Blocked(s) {
+		t.Fatal("без рабочего IPv6 блокировка включается сама, даже если в настройках IPv6 разрешён")
+	}
+	p := ParamsFrom(s, sub.Server{Remark: "x", Address: "a.example", Port: 443, ID: "11111111-2222-3333-4444-555555555555", Network: "raw", Security: "none"}, "", nil)
+	if !p.IPv6Block || !p.IPv6Unusable {
+		t.Fatalf("параметры генератора: %+v", p)
 	}
 }

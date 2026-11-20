@@ -205,3 +205,22 @@ func TestIsIP(t *testing.T) {
 		t.Error("example.com — не IP")
 	}
 }
+
+// Если у компьютера нет рабочего IPv6, он не заводится в TUN: иначе туннель «принимает» соединение,
+// прямой путь не работает, и приложения зависают вместо перехода на IPv4 (так не открывались yandex.ru, vk.com, apple.com).
+func TestNoIPv6InTunWhenUnusable(t *testing.T) {
+	p := base(t)
+	st := inbound(build(t, p))["settings"].(map[string]any)
+	if got := st["autoSystemRoutingTable"].([]any); len(got) != 2 {
+		t.Fatalf("по умолчанию маршрутов должно быть два (IPv4 и IPv6): %v", got)
+	}
+	p.IPv6Unusable, p.IPv6Block = true, true
+	st = inbound(build(t, p))["settings"].(map[string]any)
+	routes := st["autoSystemRoutingTable"].([]any)
+	if len(routes) != 1 || routes[0] != "0.0.0.0/0" {
+		t.Fatalf("маршрут ::/0 не должен попадать в TUN: %v", routes)
+	}
+	if gw := st["gateway"].([]any); len(gw) != 1 {
+		t.Fatalf("у TUN не должно быть IPv6-шлюза: %v", gw)
+	}
+}
