@@ -325,7 +325,7 @@
       const b = document.createElement('b');
       b.textContent = (i.source ? 'список, ' : '') + 'строка ' + i.line + ': ';
       li.appendChild(b);
-      li.appendChild(document.createTextNode(i.text + ' — ' + i.reason + (i.kind === 'approx' ? ' (приближённо)' : '')));
+      li.appendChild(document.createTextNode(i.text + ' — ' + i.reason + (i.kind === 'approx' ? ' (приближённо)' : i.kind === 'noop' ? ' (не требуется)' : '')));
       ul.appendChild(li);
     });
   }

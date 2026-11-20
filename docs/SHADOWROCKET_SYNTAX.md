@@ -32,7 +32,8 @@ vmvvpn rules check [--all] [--json] [--test] <файл|URL>
 | `[Proxy Group]` | имена групп работают как политики (упрощённо, см. ниже) |
 | `[Rule]` | основной раздел |
 | `[Host]` | → `dns.hosts` Xray |
-| `[Proxy]`, `[URL Rewrite]`, `[Header Rewrite]`, `[MITM]`, `[Script]`, `[Map Local]` и прочие | пропускаются построчно: узлы берутся из подписки, а расшифровка HTTPS и подмена содержимого в Xray невозможны |
+| `[URL Rewrite]` | строки `адрес - reject` **без пути** (например `^https?://www\.google-analytics\.com`, `^https?://.*\.googlesyndication\.com`) превращаются в блокировку домена целиком (в отчёте «приближённо»; они действуют раньше `[Rule]`, как в Shadowrocket). Строки с путём (`…/api/stats/ads`) и перенаправления пропускаются: путь внутри HTTPS виден только при расшифровке (MITM), а **VMVVPN сертификаты не устанавливает** |
+| `[Proxy]`, `[Header Rewrite]`, `[MITM]`, `[Script]`, `[Map Local]` и прочие | пропускаются построчно: узлы берутся из подписки, а расшифровка HTTPS и подмена содержимого в Xray невозможны |
 
 Комментарии: строки, начинающиеся с `#`, `//`, `;`; хвостовой комментарий допускается, если перед `#`/`//` стоит пробел
 (поэтому `https://` внутри ссылок не ломается).
@@ -89,9 +90,12 @@ IP-правила по адресу назначения, и всё это по 
 | `hijack-dns` | запросы к порту 53 из TUN обрабатывает DNS-модуль Xray (`ip:53` или `:53`) |
 | `block-quic` | любое значение, кроме `off`, → блокируется UDP/443 (браузеры переходят на TCP); `all-proxy` и `per-protocol` применяются приближённо |
 
-Всё остальное пропускается с понятной причиной: `bypass-system`, `prefer-ipv6`, `private-ip-answer`, `icmp-auto-reply`,
-`udp-policy-not-supported-behaviour`, `stun-response-ip`, `dns-direct-system`, `dns-fallback-system`, `always-real-ip`,
-`tun-included-routes`, `include`, `update-url`, `tcp-fast-open`, `dns-cache-ttl` и т. д.
+| `dns-direct-system` | `true` → домены правил `DIRECT` (и `skip-proxy`) разрешаются **DNS провайдера напрямую**, остальные — через VPN. Адреса DNS берутся у физического адаптера Windows. Нужно для геозависимых российских сервисов и банков |
+| `dns-fallback-to-system` | применено по построению: резервного перехода на системный DNS нет, DNS-запросы обрабатывает Xray |
+
+**«Не требуется»** (в отчёте отдельной строкой, не «пропущено»): параметры iOS и сетевого стека Shadowrocket, для Xray смысла не имеющие, — `bypass-system`, `private-ip-answer`, `always-real-ip` (нужен только при fake-IP DNS, которого у VMVVPN нет), `prefer-ipv6`, `icmp-auto-reply`, `udp-policy-not-supported-behaviour`, `tun-included-routes`, `update-url`, `loglevel`, `proxy-test-url`, `tcp-connection-reuse`, `tcp-fast-open`, `udp`, `dns-cache-ttl`, `dns-prefetch`, `happy-eyeballs-timeout`.
+
+**Пропускается** (с причиной и номером строки): `stun-response-ip`, `stun-response-ipv6`, `dns-direct-fallback-proxy`, `always-reject-url-rewrite`, `include` и неизвестные ключи.
 
 Перехват DNS включается **только если он нужен**: задан `dns-server`, `hijack-dns` или в `[Host]` есть что-то кроме `localhost`.
 Тогда запросы DNS-модуля самого Xray идут через VPN (провайдер не видит и не подменяет имена), а в конец списка серверов

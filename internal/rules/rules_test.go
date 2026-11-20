@@ -176,8 +176,8 @@ func TestUnsupportedSectionsAreSkippedWithLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Report.Skipped != 5 {
-		t.Errorf("пропущено %d, ожидалось 5\n%s", c.Report.Skipped, c.Report.Text(true))
+	if c.Report.Skipped != 4 || c.Report.NotNeeded != 1 {
+		t.Errorf("пропущено %d (ожидалось 4), не требуется %d (ожидалось 1: bypass-system)\n%s", c.Report.Skipped, c.Report.NotNeeded, c.Report.Text(true))
 	}
 	lines := map[int]bool{}
 	for _, i := range c.Report.Issues {

@@ -7,6 +7,7 @@ package rules
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -20,6 +21,8 @@ type Rule struct {
 	Sub       []*Rule // для AND/OR/NOT
 	Raw       string
 	Source    string // "" — основной конфиг; иначе описание списка (маскированная ссылка)
+	// Approx — если не пусто, правило применяется приближённо (причина), например блокировка домена вместо адреса.
+	Approx string
 }
 
 // Group — группа политик из [Proxy Group].
@@ -66,6 +69,7 @@ func Parse(text string) *Config {
 	cfg := &Config{General: map[string]KV{}, Groups: map[string]*Group{}, Sections: map[string]int{}}
 	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
 	section, sectionRaw := "", ""
+	var rewrites []*Rule // блокировки из [URL Rewrite], превращённые в правила по домену
 	for i, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		lineNo := i + 1
 		line := strings.TrimSpace(strings.ReplaceAll(raw, "\r", ""))
@@ -94,6 +98,8 @@ func Parse(text string) *Config {
 			cfg.parseRule(lineNo, line)
 		case "host":
 			cfg.parseHost(lineNo, line)
+		case "url rewrite":
+			cfg.parseRewrite(lineNo, line, &rewrites)
 		case "proxy":
 			cfg.skip(lineNo, line, "узлы берутся из подписки, раздел [Proxy] не используется")
 		case "":
@@ -102,6 +108,8 @@ func Parse(text string) *Config {
 			cfg.skip(lineNo, line, fmt.Sprintf("раздел [%s] не поддерживается", sectionRaw))
 		}
 	}
+	// Rewrite-блокировки в Shadowrocket действуют раньше раздела [Rule]: ставим их первыми.
+	cfg.Rules = append(rewrites, cfg.Rules...)
 	return cfg
 }
 
@@ -368,4 +376,57 @@ func splitTop(s string, sep byte) []string {
 	}
 	out = append(out, s[start:])
 	return out
+}
+
+var hostRe = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// wildcardPrefixes — начала регулярных выражений «любой поддомен».
+var wildcardPrefixes = []string{`.*\.`, `[\w-]+\.`, `[^/]+\.`, `[^.]+\.`}
+
+// rewriteHost извлекает домен из регулярного выражения адреса вида ^https?://[.*\.]example\.com без пути.
+// Если в выражении есть путь или иные условия, адрес без расшифровки HTTPS не различить — вернёт ok=false.
+func rewriteHost(re string) (host string, wildcard, ok bool) {
+	r := strings.TrimPrefix(re, "^")
+	matched := false
+	for _, pre := range []string{`https?://`, `https://`, `http://`, `(https?|wss?)://`} {
+		if strings.HasPrefix(r, pre) {
+			r, matched = r[len(pre):], true
+			break
+		}
+	}
+	if !matched {
+		return "", false, false
+	}
+	r = strings.TrimSuffix(r, "$")
+	for _, p := range wildcardPrefixes {
+		if strings.HasPrefix(r, p) {
+			r, wildcard = r[len(p):], true
+			break
+		}
+	}
+	h := strings.ToLower(strings.ReplaceAll(r, `\.`, "."))
+	if !hostRe.MatchString(h) {
+		return "", false, false
+	}
+	return h, wildcard, true
+}
+
+// parseRewrite разбирает строку [URL Rewrite]. Блокировки по домену (без пути) превращаются в правила REJECT,
+// остальное пропускается: путь внутри HTTPS виден только при расшифровке (MITM), а сертификаты VMVVPN не ставит.
+func (c *Config) parseRewrite(line int, text string, out *[]*Rule) {
+	f := strings.Fields(text)
+	if len(f) >= 3 && f[1] == "-" && strings.HasPrefix(strings.ToLower(f[2]), "reject") {
+		if host, wild, ok := rewriteHost(f[0]); ok {
+			typ := "DOMAIN"
+			if wild {
+				typ = "DOMAIN-SUFFIX"
+			}
+			*out = append(*out, &Rule{Line: line, Type: typ, Value: host, Policy: "REJECT", Raw: text, Source: "[URL Rewrite]",
+				Approx: "блокируется весь домен " + host + ": путь в адресе без расшифровки HTTPS не различить"})
+			return
+		}
+		c.skip(line, text, "блокировка по пути в адресе возможна только с расшифровкой HTTPS (MITM); VMVVPN сертификаты не устанавливает")
+		return
+	}
+	c.skip(line, text, "подмена и перенаправление адресов возможны только с расшифровкой HTTPS (MITM); VMVVPN сертификаты не устанавливает")
 }

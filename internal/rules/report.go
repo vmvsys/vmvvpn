@@ -12,6 +12,7 @@ type IssueKind string
 const (
 	IssueSkipped IssueKind = "skipped" // строка не применена
 	IssueApprox  IssueKind = "approx"  // применена приближённо
+	IssueNoop    IssueKind = "noop"    // «не требуется»: настройка относится к Shadowrocket и для Xray смысла не имеет
 )
 
 // Issue — замечание к конкретной строке.
@@ -37,10 +38,12 @@ func (i Issue) String() string {
 
 // Report — итог применения: сколько строк применено, сколько приближённо, сколько пропущено.
 type Report struct {
-	Applied int     `json:"applied"`
-	Approx  int     `json:"approx"`
-	Skipped int     `json:"skipped"`
-	Issues  []Issue `json:"issues,omitempty"`
+	Applied int `json:"applied"`
+	Approx  int `json:"approx"`
+	Skipped int `json:"skipped"`
+	// NotNeeded — строки, которые не нужно переносить (параметры iOS и сетевого стека Shadowrocket).
+	NotNeeded int     `json:"not_needed,omitempty"`
+	Issues    []Issue `json:"issues,omitempty"`
 	// Notes — пояснения по [General], [Host] и группам (что именно сделано).
 	Notes []string `json:"notes,omitempty"`
 	// Sets — сводка по загруженным спискам.
@@ -65,6 +68,8 @@ func (r *Report) add(i Issue) {
 		r.Skipped++
 	case IssueApprox:
 		r.Approx++
+	case IssueNoop:
+		r.NotNeeded++
 	}
 	if len(r.Issues) < maxIssues {
 		r.Issues = append(r.Issues, i)
@@ -82,6 +87,9 @@ func (r Report) Summary() string {
 		s += fmt.Sprintf(", приближённо %d", r.Approx)
 	}
 	s += fmt.Sprintf(", пропущено %d", r.Skipped)
+	if r.NotNeeded > 0 {
+		s += fmt.Sprintf(", не требуется %d", r.NotNeeded)
+	}
 	return s
 }
 
@@ -134,8 +142,11 @@ func (r Report) Text(all bool) string {
 		}
 		for _, i := range r.Issues[:limit] {
 			mark := "пропущено"
-			if i.Kind == IssueApprox {
+			switch i.Kind {
+			case IssueApprox:
 				mark = "приближённо"
+			case IssueNoop:
+				mark = "не требуется"
 			}
 			fmt.Fprintf(&b, "  [%s] %s\n", mark, i)
 		}

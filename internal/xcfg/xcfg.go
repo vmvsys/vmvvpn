@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"strconv"
 	"strings"
 
 	"vmvvpn/internal/rules"
@@ -38,6 +40,10 @@ type Params struct {
 	// Rules — скомпилированный конфиг Shadowrocket. Если задан, он полностью определяет маршрутизацию и DNS
 	// (настройки BypassRU, BypassDomains, IPv6Block, BlockQUIC тогда не используются).
 	Rules *rules.Compiled
+
+	// DirectDNS — DNS-серверы провайдера (IPv4, "ip" или "ip:порт"), которым разрешаются домены правил DIRECT, если в
+	// конфиге включён dns-direct-system. Определяются на компьютере (netfetch.PhysicalDNSServers).
+	DirectDNS []string
 
 	// Mode: "" или "rules" — маршрутизация по правилам; "global" — всё через VPN (кроме локальной сети);
 	// "direct" — всё напрямую (туннель поднят, но весь трафик выходит мимо сервера).
@@ -90,6 +96,10 @@ func Build(p Params) ([]byte, error) {
 		}
 		if p.Rules.DNS != nil {
 			cfg["dns"] = p.Rules.DNS
+			if dns, rl, ok := withDirectDNS(p); ok {
+				cfg["dns"] = dns
+				cfg["routing"].(map[string]any)["rules"] = rl
+			}
 		}
 	}
 	return json.MarshalIndent(cfg, "", "  ")
@@ -374,3 +384,62 @@ func orDefault(v, d string) string {
 
 // IsIP сообщает, является ли строка IP-адресом.
 func IsIP(s string) bool { return net.ParseIP(strings.Trim(s, "[]")) != nil }
+
+// withDirectDNS добавляет DNS провайдера для доменов правил DIRECT (dns-direct-system): отдельный сервер с
+// перечнем этих доменов стоит перед остальными, а запросы к нему идут напрямую, мимо VPN. Остальные домены
+// по-прежнему разрешаются через VPN. Возвращает ok=false, если делать нечего.
+func withDirectDNS(p Params) (dns map[string]any, ruleList []any, ok bool) {
+	if p.Rules == nil || !p.Rules.DirectDNS || len(p.Rules.DirectDomains) == 0 || len(p.DirectDNS) == 0 || p.Rules.DNS == nil {
+		return nil, nil, false
+	}
+	raw, err := json.Marshal(p.Rules.DNS)
+	if err != nil || json.Unmarshal(raw, &dns) != nil {
+		return nil, nil, false
+	}
+	var entries []any
+	var ips []string
+	for _, s := range p.DirectDNS {
+		host, port := s, 0
+		if h, ps, err := net.SplitHostPort(s); err == nil {
+			if n, err := strconv.Atoi(ps); err == nil {
+				host, port = h, n
+			}
+		}
+		a, err := netip.ParseAddr(host)
+		if err != nil || !a.Is4() {
+			continue
+		}
+		e := map[string]any{"address": host, "domains": p.Rules.DirectDomains, "skipFallback": true}
+		if port != 0 && port != 53 {
+			e["port"] = port
+		}
+		entries = append(entries, e)
+		ips = append(ips, host)
+		if len(entries) == 2 { // два сервера достаточно
+			break
+		}
+	}
+	if len(entries) == 0 {
+		return nil, nil, false
+	}
+	old, _ := dns["servers"].([]any)
+	dns["servers"] = append(entries, old...)
+
+	// запросы DNS-модуля к серверу провайдера идут напрямую; остальные запросы модуля — через VPN (правило ниже)
+	direct := map[string]any{"type": "field", "inboundTag": []string{rules.TagDNSInternal}, "ip": ips, "outboundTag": "direct"}
+	src := routingRules(p)
+	inserted := false
+	for _, r := range src {
+		if m, ok := r.(map[string]any); ok && !inserted && m["outboundTag"] == rules.TagProxy {
+			if tags, _ := m["inboundTag"].([]string); len(tags) == 1 && tags[0] == rules.TagDNSInternal {
+				ruleList = append(ruleList, direct)
+				inserted = true
+			}
+		}
+		ruleList = append(ruleList, r)
+	}
+	if !inserted { // без правила для DNS-модуля: ставим сразу после перехвата DNS и частных адресов
+		return nil, nil, false
+	}
+	return dns, ruleList, true
+}

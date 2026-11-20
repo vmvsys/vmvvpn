@@ -43,6 +43,11 @@ type Compiled struct {
 	Hash      string           `json:"hash"`
 	Report    Report           `json:"-"`
 
+	// DirectDNS — включён dns-direct-system: домены правил DIRECT (DirectDomains) разрешаются DNS провайдера напрямую.
+	// Сами серверы известны только на компьютере, поэтому подставляются при сборке конфига (xcfg.Params.DirectDNS).
+	DirectDNS     bool     `json:"direct_dns"`
+	DirectDomains []string `json:"-"`
+
 	// Для проверки правил (Explain): сколько служебных правил стоит перед пользовательскими и исходные данные.
 	Pre     int `json:"-"`
 	src     *Config
@@ -132,6 +137,9 @@ type compiler struct {
 	noted  map[string]bool
 	final  string
 	hijack bool
+
+	directDomains []string // условия по домену правил DIRECT (для DNS провайдера, dns-direct-system)
+	directSeen    map[string]bool
 }
 
 var portRe = regexp.MustCompile(`^\d{1,5}(-\d{1,5})?$`)
@@ -187,6 +195,11 @@ func Compile(cfg *Config, sets map[string]*Set, opt Options) (*Compiled, error) 
 	res := &Compiled{Rules: rules, DNSHijack: gen.hijack, IPv6Block: gen.ipv6Block, BlockQUIC: gen.blockQUIC, Final: c.final,
 		Pre: preN, src: cfg, srcSets: sets, opt: opt}
 	res.DNS = gen.dns
+	if gen.directDNS {
+		res.DirectDNS = true
+		c.addDirectDomains(gen.directDomains())
+		res.DirectDomains = c.directDomains
+	}
 	for ref, s := range sets {
 		_ = ref
 		for _, i := range s.Issues {
@@ -278,8 +291,22 @@ func (c *compiler) addRule(r *Rule, policy string, count bool) {
 	for _, cd := range conds {
 		c.emit(tag, cd)
 	}
-	if count {
+	if r.Approx != "" {
+		c.rep.add(Issue{Kind: IssueApprox, Source: r.Source, Line: r.Line, Text: r.Raw, Reason: r.Approx})
+	} else if count {
 		c.rep.Applied++
+	}
+}
+
+func (c *compiler) addDirectDomains(list []string) {
+	if c.directSeen == nil {
+		c.directSeen = map[string]bool{}
+	}
+	for _, d := range list {
+		if !c.directSeen[d] {
+			c.directSeen[d] = true
+			c.directDomains = append(c.directDomains, d)
+		}
 	}
 }
 
@@ -422,6 +449,9 @@ func (c *compiler) simpleCond(r *Rule) ([]cond, string) {
 // порядок не важен (любое совпадение даёт один и тот же результат), поэтому все одиночные домены
 // и все одиночные IP серии собираются в по одному правилу Xray. Границы серий (смена политики) сохраняются.
 func (c *compiler) emit(tag string, cd cond) {
+	if tag == TagDirect && len(cd.domain) > 0 && len(cd.ip) == 0 && cd.port == "" && cd.sport == "" && cd.network == "" {
+		c.addDirectDomains(cd.domain)
+	}
 	if c.run.active && c.run.tag != tag {
 		c.endRun()
 	}
@@ -508,38 +538,41 @@ type generalResult struct {
 	hijackIPs []string // пусто — перехватывать весь порт 53
 	ipv6Block bool
 	blockQUIC bool
+	directDNS bool   // dns-direct-system = true
 	direct    []cond // skip-proxy, tun-excluded-routes
 	dns       map[string]any
 }
 
 var boolTrue = map[string]bool{"true": true, "1": true, "yes": true, "on": true}
 
-// unsupportedGeneral — ключи [General], у которых нет честного аналога в Xray на Windows.
-var unsupportedGeneral = map[string]string{
-	"bypass-system":                      "системные вызовы iOS; на Windows неприменимо",
-	"private-ip-answer":                  "связано с fake-IP DNS Shadowrocket",
-	"prefer-ipv6":                        "приоритет AAAA в Xray задаётся иначе",
+// notNeededGeneral — ключи [General], которые в Xray переносить не нужно: они касаются iOS или сетевого стека
+// Shadowrocket (fake-IP DNS, повторное использование соединений и т. п.). В отчёте они значатся как «не требуется».
+var notNeededGeneral = map[string]string{
+	"bypass-system":                      "параметр iOS; на Windows неприменим",
+	"private-ip-answer":                  "связано с fake-IP DNS Shadowrocket; VMVVPN его не использует",
+	"always-real-ip":                     "нужен только при fake-IP DNS Shadowrocket; VMVVPN его не использует",
+	"prefer-ipv6":                        "IPv6 в VMVVPN управляется настройкой «Отключить IPv6»",
 	"icmp-auto-reply":                    "ответ на ping делает Shadowrocket, не Xray",
-	"always-reject-url-rewrite":          "URL Rewrite не поддерживается",
 	"udp-policy-not-supported-behaviour": "в Xray UDP поддерживается всеми выходами",
-	"stun-response-ip":                   "подмена ответов STUN не поддерживается",
-	"stun-response-ipv6":                 "подмена ответов STUN не поддерживается",
-	"dns-direct-system":                  "связано с DNS Shadowrocket",
-	"dns-fallback-system":                "связано с DNS Shadowrocket",
-	"dns-direct-fallback-proxy":          "связано с DNS Shadowrocket",
-	"always-real-ip":                     "fake-IP DNS не используется",
 	"tun-included-routes":                "маршруты TUN задаёт сам VMVVPN",
-	"include":                            "подключение других конфигов не поддерживается",
 	"update-url":                         "обновление идёт по ссылке, указанной в VMVVPN",
 	"loglevel":                           "уровень журнала задаётся в настройках VMVVPN",
 	"proxy-test-url":                     "проверку живости делает VMVVPN",
 	"tcp-connection-reuse":               "параметр сетевого стека Shadowrocket",
 	"tcp-fast-open":                      "параметр сетевого стека Shadowrocket",
 	"udp":                                "UDP через VLESS работает всегда",
-	"dns-cache-ttl":                      "кэш DNS у Xray настраивается иначе",
+	"dns-cache-ttl":                      "кэш DNS у Xray работает сам",
 	"dns-prefetch":                       "параметр DNS Shadowrocket",
-	"dns-fallback-to-system":             "связано с DNS Shadowrocket",
 	"happy-eyeballs-timeout":             "параметр сетевого стека Shadowrocket",
+}
+
+// unsupportedGeneral — ключи [General], у которых нет честного аналога в Xray.
+var unsupportedGeneral = map[string]string{
+	"always-reject-url-rewrite": "блокировка по адресу (URL Rewrite) без расшифровки HTTPS невозможна",
+	"stun-response-ip":          "подмена ответов STUN не поддерживается",
+	"stun-response-ipv6":        "подмена ответов STUN не поддерживается",
+	"dns-direct-fallback-proxy": "связано с DNS Shadowrocket",
+	"include":                   "подключение других конфигов не поддерживается",
 }
 
 func (c *compiler) general() generalResult {
@@ -611,8 +644,17 @@ func (c *compiler) general() generalResult {
 			c.rep.Applied++
 		case "dns-server", "fallback-dns-server":
 			// разбирается ниже вместе с [Host]
+		case "dns-direct-system":
+			// DIRECT-домены разрешаются DNS провайдера напрямую, а не через VPN (см. buildDNS и xcfg.DirectDNS)
+			g.directDNS = boolTrue[strings.ToLower(kv.Value)]
+			c.rep.Applied++
+		case "dns-fallback-to-system", "dns-fallback-system":
+			// резервного перехода на системный DNS в VMVVPN нет по построению: DNS-запросы обрабатывает Xray
+			c.rep.Applied++
 		default:
-			if reason, ok := unsupportedGeneral[key]; ok {
+			if reason, ok := notNeededGeneral[key]; ok {
+				c.rep.add(Issue{Kind: IssueNoop, Line: line, Text: text, Reason: reason})
+			} else if reason, ok := unsupportedGeneral[key]; ok {
 				skip(reason)
 			} else {
 				skip("ключ не поддерживается")
@@ -621,6 +663,15 @@ func (c *compiler) general() generalResult {
 	}
 	g.dns = c.buildDNS(&g)
 	return g
+}
+
+// directDomains — домены из skip-proxy (они тоже идут напрямую).
+func (g generalResult) directDomains() []string {
+	var out []string
+	for _, d := range g.direct {
+		out = append(out, d.domain...)
+	}
+	return out
 }
 
 func splitList(v string) []string {
@@ -778,14 +829,16 @@ func (c *compiler) buildDNS(g *generalResult) map[string]any {
 	}
 	// пока IPv6 заблокирован, DNS-запросы обрабатывает Xray и не отдаёт приложениям AAAA-записи (иначе они
 	// сначала пробуют IPv6, получают блокировку после «успешного» подключения и не переходят на IPv4)
-	wanted := g.hijack || nontrivial || len(servers) > 0 || g.ipv6Block
+	wanted := g.hijack || nontrivial || len(servers) > 0 || g.ipv6Block || g.directDNS
 	if !wanted {
 		return nil
 	}
 	// [Host] и dns-server действуют только если запросы приложений обрабатывает сам Xray
 	if !g.hijack {
 		g.hijack = true
-		if nontrivial || len(servers) > 0 {
+		if g.directDNS {
+			c.rep.note("DNS-запросы (порт 53) обрабатывает Xray: домены правил DIRECT разрешаются DNS провайдера напрямую (dns-direct-system), остальные — через VPN")
+		} else if nontrivial || len(servers) > 0 {
 			c.rep.note("DNS-запросы (порт 53) перенаправлены в DNS-модуль Xray, чтобы действовали dns-server и [Host]")
 		} else {
 			c.rep.note("DNS-запросы (порт 53) обрабатывает Xray без ответов AAAA: IPv6 заблокирован, приложения сразу используют IPv4")

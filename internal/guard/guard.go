@@ -374,12 +374,16 @@ func ipv6Mode(s settings.Settings) string {
 func ipv6Blocked(s settings.Settings) bool { return s.IPv6 == "block" || !ipv6Usable() }
 
 // ParamsFrom собирает параметры генератора конфига из настроек.
+// directDNS возвращает DNS провайдера для прямых доменов (в тестах подменяется).
+var directDNS = netfetch.PhysicalDNSServers
+
 func ParamsFrom(s settings.Settings, srv sub.Server, connect string, r *rules.Compiled) xcfg.Params {
 	return xcfg.Params{
 		Server:        srv,
 		ConnectAddr:   connect,
 		BypassRU:      s.BypassRU,
 		BypassDomains: s.BypassDomains,
+		DirectDNS:     directDNS(),
 		Mode:          s.Mode,
 		KillSwitch:    s.KillSwitch,
 		RouteLog:      s.RouteLog,
@@ -587,6 +591,13 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 		g.logf("IPv6 недоступен — правила пересобираются с блокировкой IPv6")
 		g.rules.LoadCached(ctx, s.RulesURL)
 		activeRules = g.rules.Active()
+	}
+	if activeRules != nil && activeRules.DirectDNS {
+		if d := directDNS(); len(d) > 0 {
+			g.logf("dns-direct-system: прямые домены (%d) разрешаются DNS провайдера %s", len(activeRules.DirectDomains), strings.Join(d, ", "))
+		} else {
+			g.logf("dns-direct-system включён, но DNS провайдера определить не удалось: все домены разрешаются через VPN")
+		}
 	}
 	if !ipv6Usable() {
 		g.logf("рабочего IPv6 у компьютера нет: IPv6 в туннель не заводится, DNS не отдаёт AAAA (приложения используют IPv4)")
