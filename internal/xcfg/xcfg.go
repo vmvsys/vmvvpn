@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 
+	"vmvvpn/internal/rules"
 	"vmvvpn/internal/sub"
 )
 
@@ -30,6 +31,10 @@ type Params struct {
 	TunDNS        []string
 	LogLevel      string
 
+	// Rules — скомпилированный конфиг Shadowrocket. Если задан, он полностью определяет маршрутизацию и DNS
+	// (настройки BypassRU, BypassDomains, IPv6Block, BlockQUIC тогда не используются).
+	Rules *rules.Compiled
+
 	// UDPMode: "" или "native" — UDP как есть (при flow=xtls-rprx-vision Xray сам использует XUDP);
 	// "xudp" — принудительно включить XUDP (mux только для UDP): полноконусный NAT для STUN/звонков.
 	UDPMode string
@@ -49,18 +54,27 @@ func Build(p Params) ([]byte, error) {
 	if level == "" {
 		level = "warning"
 	}
+	outbounds := []any{
+		out,
+		map[string]any{"tag": "direct", "protocol": "freedom"},
+		map[string]any{"tag": "block", "protocol": "blackhole"},
+	}
 	cfg := map[string]any{
-		"log":      map[string]any{"loglevel": level},
-		"inbounds": []any{tunInbound(p)},
-		"outbounds": []any{
-			out,
-			map[string]any{"tag": "direct", "protocol": "freedom"},
-			map[string]any{"tag": "block", "protocol": "blackhole"},
-		},
+		"log":       map[string]any{"loglevel": level},
+		"inbounds":  []any{tunInbound(p)},
+		"outbounds": outbounds,
 		"routing": map[string]any{
 			"domainStrategy": "AsIs",
-			"rules":          rules(p),
+			"rules":          routingRules(p),
 		},
+	}
+	if p.Rules != nil {
+		if p.Rules.DNSHijack {
+			cfg["outbounds"] = append(outbounds, map[string]any{"tag": rules.TagDNSOut, "protocol": "dns"})
+		}
+		if p.Rules.DNS != nil {
+			cfg["dns"] = p.Rules.DNS
+		}
 	}
 	return json.MarshalIndent(cfg, "", "  ")
 }
@@ -94,7 +108,14 @@ func tunInbound(p Params) map[string]any {
 	}
 }
 
-func rules(p Params) []any {
+func routingRules(p Params) []any {
+	if p.Rules != nil {
+		out := make([]any, len(p.Rules.Rules))
+		for i, r := range p.Rules.Rules {
+			out[i] = r
+		}
+		return out
+	}
 	var r []any
 	r = append(r, map[string]any{"type": "field", "ip": []string{"geoip:private"}, "outboundTag": "direct"})
 	if p.BypassRU {

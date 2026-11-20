@@ -27,6 +27,7 @@ const usage = `VMVVPN %s — VPN-служба на базе Xray (TUN)
 
 Команды:
   status                показать состояние службы и туннеля
+  rules check <файл|URL> показать, что применится из конфига Shadowrocket (vmvvpn rules check --help)
   check                 проверить подписку и наличие файлов, не меняя систему
   config [--server N]   вывести сгенерированный конфиг Xray (для проверки: xray run -test -c файл)
   run                   запустить в этом окне, без службы (нужны права администратора)
@@ -49,6 +50,8 @@ func main() {
 		err = cmdRun()
 	case "status":
 		err = cmdStatus()
+	case "rules":
+		err = cmdRules(args)
 	case "check":
 		err = cmdCheck()
 	case "config":

@@ -9,12 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
+	"vmvvpn/internal/netfetch"
 )
 
 // Server — один сервер из подписки.
@@ -69,45 +67,17 @@ type Result struct {
 
 const maxBody = 8 << 20
 
-// Fetch скачивает подписку.
+// Fetch скачивает подписку: прямым путём (в обход туннеля), затем обычным.
 func Fetch(ctx context.Context, rawURL string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	body, err := netfetch.Get(ctx, rawURL, netfetch.Options{MaxBytes: maxBody, UserAgent: "VMVVPN/1.0"})
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "VMVVPN/0.1")
-	req.Header.Set("Accept", "*/*")
-	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second}}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("загрузка подписки: %w", maskErr(err, rawURL))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("подписка вернула HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if err != nil {
-		return nil, fmt.Errorf("чтение подписки: %w", err)
+		return nil, fmt.Errorf("загрузка подписки: %w", err)
 	}
 	return body, nil
 }
 
 // MaskURL скрывает путь и параметры ссылки (в них обычно секретный токен).
-func MaskURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "(некорректная ссылка)"
-	}
-	return u.Scheme + "://" + u.Host + "/…"
-}
-
-func maskErr(err error, raw string) error {
-	msg := strings.ReplaceAll(err.Error(), raw, MaskURL(raw))
-	return errors.New(msg)
-}
+func MaskURL(raw string) string { return netfetch.MaskURL(raw) }
 
 // Decode разбирает тело подписки.
 func Decode(body []byte) (Result, error) {
