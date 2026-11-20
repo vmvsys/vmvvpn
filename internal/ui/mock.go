@@ -56,7 +56,7 @@ func (m *Mock) Snapshot() guard.State {
 	defer m.mu.Unlock()
 	now := time.Now()
 	st := guard.State{
-		Version: "1.0.0", Enabled: false, Phase: guard.PhaseOff, SubURLSet: m.set.SubscriptionURL != "",
+		Version: "2011261822", Enabled: false, Phase: guard.PhaseOff, SubURLSet: m.set.SubscriptionURL != "",
 		Servers: 4, Names: []string{"Нидерланды · NL-1", "Германия · DE-1", "Финляндия · FI-1", "США · US-1"},
 		LastRefresh: now.Add(-37 * time.Minute), PreferredSrv: m.set.PreferredServer, UDP: "ok", Mode: m.set.Mode,
 	}
@@ -122,7 +122,7 @@ func (m *Mock) LogTail(name string, n int) []string {
 		return []string{"2026/11/20 14:01:05 [Warning] core: Xray 26.11.9 started", "2026/11/20 14:12:31 [Warning] app/proxyman/outbound: failed to process outbound traffic > proxy/freedom: failed to open connection to tcp:203.0.113.55:443 > dial tcp: i/o timeout"}
 	}
 	return []string{
-		"2026/11/20 14:01:02 VMVVPN 1.0.0 запущен",
+		"2026/11/20 14:01:02 VMVVPN 2011261822 запущен",
 		"2026/11/20 14:01:03 правила: загружены из кэша (применено 201341, пропущено 23)",
 		"2026/11/20 14:01:05 запущен Xray (pid 4120): Нидерланды · NL-1 — 203.0.113.10:443 [xhttp/reality] → 203.0.113.10",
 		"2026/11/20 14:01:09 туннель работает",

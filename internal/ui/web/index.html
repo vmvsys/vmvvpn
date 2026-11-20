@@ -27,10 +27,13 @@
     <h1 class="status" id="status" aria-live="polite">Загрузка…</h1>
     <p class="substatus" id="substatus"></p>
 
-    <div class="modes" id="modes" role="radiogroup" aria-label="Режим работы" hidden>
-      <button type="button" class="mode" role="radio" data-mode="rules" aria-checked="true" title="Сайты идут через VPN или напрямую по правилам вашего конфига">По правилам</button>
-      <button type="button" class="mode" role="radio" data-mode="global" aria-checked="false" title="Весь интернет идёт через VPN, правила не применяются">Всё через VPN</button>
-      <button type="button" class="mode" role="radio" data-mode="direct" aria-checked="false" title="Весь интернет идёт напрямую, мимо VPN (туннель остаётся включённым)">Всё напрямую</button>
+    <div class="mode-row" id="modes" hidden>
+      <label class="lbl" for="mode-select">Режим</label>
+      <select class="input" id="mode-select">
+        <option value="rules">По правилам</option>
+        <option value="global">Всё через VPN</option>
+        <option value="direct">Всё напрямую</option>
+      </select>
     </div>
 
     <dl class="facts">
@@ -169,6 +172,17 @@
     <button class="btn small primary" id="diag-save" type="button" title="Соберёт отчёт для разбора неполадок и положит файл на рабочий стол">Сохранить диагностику на рабочий стол</button>
     <button class="btn small" id="log-refresh" type="button">Обновить</button>
     <button class="btn small" id="log-copy" type="button">Скопировать</button>
+  </div>
+</dialog>
+<dialog id="mode-dlg" aria-labelledby="mode-title">
+  <div class="dlg-head"><h2 id="mode-title">Сменить режим?</h2></div>
+  <div class="dlg-body">
+    <p class="mode-text" id="mode-text"></p>
+    <p class="hint" id="mode-back"></p>
+  </div>
+  <div class="dlg-foot">
+    <button class="btn" id="mode-cancel" type="button" autofocus>Отмена</button>
+    <button class="btn primary" id="mode-ok" type="button">ОК</button>
   </div>
 </dialog>
 <dialog id="rule-dlg" aria-labelledby="rule-title">

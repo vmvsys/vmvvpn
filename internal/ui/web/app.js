@@ -19,6 +19,7 @@
   $('logo').innerHTML = VM.LOGO_SVG;
   $('power').innerHTML = VM.POWER_SVG;
 
+  const modeDlg = $('mode-dlg');
   let state = null;
   let offline = false;
   let view = 'home';
@@ -65,7 +66,7 @@
       $('f-rx').textContent = '↓ ' + fmtBytes(s.rx_bytes); $('f-tx').textContent = '↑ ' + fmtBytes(s.tx_bytes);
     }
     $('modes').hidden = !(s.sub_url_set || s.enabled) || offline;
-    document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === (s.mode || 'rules'))));
+    if (!modeDlg.open) { $('mode-select').value = s.mode || 'rules'; $('mode-select').dataset.mode = s.mode || 'rules'; }
     $('f-updated').textContent = s.sub_url_set ? VM.when(s.last_refresh) : '—';
     $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
     $('setup-card').hidden = d.phase !== 'unconfigured';
@@ -100,13 +101,47 @@
       if (e.status === 409) { VM.toast(e.message); show('settings'); } else VM.toast(e.message);
     }
   });
-  document.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', async () => {
-    const mode = b.dataset.mode;
+  // ---------- режим работы: выпадающий список с подтверждением ----------
+  const MODE_INFO = {
+    global: {
+      title: 'Всё через VPN?',
+      text: 'Правила вашего конфига перестанут действовать. Весь интернет, включая российские сайты, банки и госуслуги, пойдёт через VPN-сервер.\n\nЧасть сайтов и сервисов может работать медленнее или не открываться, если они блокируют зарубежные адреса. Локальная сеть останется доступна.',
+    },
+    direct: {
+      title: 'Всё напрямую?',
+      text: 'VPN перестанет защищать ваш трафик. Весь интернет пойдёт напрямую, мимо VPN-сервера, как будто VPN выключен.\n\nЗаблокированные сайты не откроются, а сайты увидят ваш настоящий адрес. Туннель останется включённым, значок покажет «включено».',
+    },
+  };
+  let pendingMode = null;
+  async function applyMode(mode) {
     if (state) state.mode = mode;
-    render();
-    try { await VM.api('PUT', '/settings', { mode }, 20000); VM.toast({ rules: 'Режим: по правилам', global: 'Режим: всё через VPN', direct: 'Режим: всё напрямую' }[mode]); await poll(); }
-    catch (e) { VM.toast(e.message); await poll(); }
-  }));
+    $('mode-select').dataset.mode = mode;
+    try {
+      await VM.api('PUT', '/settings', { mode }, 20000);
+      VM.toast({ rules: 'Режим: по правилам', global: 'Режим: всё через VPN', direct: 'Режим: всё напрямую' }[mode]);
+    } catch (e) { VM.toast(e.message); }
+    await poll();
+  }
+  function cancelMode() {
+    pendingMode = null;
+    if (modeDlg.open) modeDlg.close();
+    $('mode-select').value = (state && state.mode) || 'rules';
+    $('mode-select').dataset.mode = $('mode-select').value;
+  }
+  $('mode-select').addEventListener('change', () => {
+    const mode = $('mode-select').value;
+    if (mode === 'rules') { applyMode('rules'); return; } // возврат к обычному режиму подтверждения не требует
+    pendingMode = mode;
+    const info = MODE_INFO[mode];
+    $('mode-title').textContent = info.title; $('mode-title').dataset.mode = mode;
+    $('mode-text').textContent = info.text;
+    $('mode-back').textContent = 'Вернуть обычную работу можно в любой момент: выберите «По правилам».';
+    if (modeDlg.showModal) modeDlg.showModal(); else modeDlg.setAttribute('open', '');
+    $('mode-cancel').focus(); // по умолчанию — «Отмена», чтобы случайное нажатие Enter ничего не меняло
+  });
+  $('mode-ok').addEventListener('click', () => { const m = pendingMode; pendingMode = null; modeDlg.close(); if (m) applyMode(m); });
+  $('mode-cancel').addEventListener('click', cancelMode);
+  modeDlg.addEventListener('cancel', (e) => { e.preventDefault(); cancelMode(); }); // Esc
   $('open-settings').addEventListener('click', () => show('settings'));
   $('setup-go').addEventListener('click', () => show('settings'));
   $('back').addEventListener('click', () => show('home'));
