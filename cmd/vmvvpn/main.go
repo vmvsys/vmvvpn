@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"vmvvpn/internal/guard"
+	"vmvvpn/internal/installer"
+	"vmvvpn/internal/payload"
 	"vmvvpn/internal/settings"
 	"vmvvpn/internal/sub"
 	"vmvvpn/internal/winsvc"
@@ -26,6 +28,9 @@ var version = "dev"
 const usage = `VMVVPN %s — VPN-служба на базе Xray (TUN)
 
 Команды:
+  install               установить (обычно: двойной клик по VMVVPN-Setup.exe)
+  uninstall [--purge]   удалить (--purge: вместе с настройками и журналами)
+  ui [--show]           значок в трее и окно приложения
   status                показать состояние службы и туннеля
   rules check <файл|URL> показать, что применится из конфига Shadowrocket (vmvvpn rules check --help)
   check                 проверить подписку и наличие файлов, не меняя систему
@@ -37,15 +42,21 @@ const usage = `VMVVPN %s — VPN-служба на базе Xray (TUN)
 `
 
 func main() {
+	attachConsole()
 	if len(os.Args) < 2 {
-		fmt.Printf(usage, version, dataDir())
-		os.Exit(0)
+		os.Exit(report(cmdDefault()))
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	var err error
 	switch cmd {
+	case "install":
+		err = cmdInstall(args)
+	case "uninstall":
+		err = cmdUninstall(args)
 	case "service":
 		err = cmdService()
+	case "ui":
+		err = cmdUI(args)
 	case "run":
 		err = cmdRun()
 	case "status":
@@ -65,25 +76,63 @@ func main() {
 		fmt.Fprintf(os.Stderr, usage, version, dataDir())
 		os.Exit(2)
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Ошибка:", err)
-		os.Exit(1)
-	}
+	os.Exit(report(err))
 }
 
-func dataDir() string {
-	if d := os.Getenv("VMVVPN_DATA"); d != "" {
-		return d
+func report(err error) int {
+	if err == nil {
+		return 0
 	}
-	if pd := os.Getenv("ProgramData"); pd != "" {
-		return filepath.Join(pd, "VMVVPN")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ".vmvvpn"
-	}
-	return filepath.Join(home, ".vmvvpn")
+	fmt.Fprintln(os.Stderr, "Ошибка:", err)
+	return 1
 }
+
+// cmdDefault — двойной клик по exe. Из папки установки открывает приложение,
+// иначе устанавливает (если в exe встроены файлы Xray).
+func cmdDefault() error {
+	if runtime.GOOS != "windows" {
+		fmt.Printf(usage, version, dataDir())
+		return nil
+	}
+	if installer.RunningFromInstallDir() {
+		return cmdUI([]string{"--show"})
+	}
+	if payload.Available() {
+		return installer.Setup(version)
+	}
+	installer.MessageBox("VMVVPN", "Это сборка для разработки: в ней нет встроенных файлов Xray.\nСобирайте установщик командой ./build.sh", true)
+	return fmt.Errorf("нет встроенных файлов")
+}
+
+func cmdInstall(args []string) error {
+	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	do := fs.Bool("do", false, "выполнить установку (с правами администратора)")
+	result := fs.String("result", "", "файл для сообщения об ошибке (внутреннее)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *do {
+		return installer.DoInstall(version, *result)
+	}
+	return installer.Setup(version)
+}
+
+func cmdUninstall(args []string) error {
+	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	do := fs.Bool("do", false, "выполнить удаление (с правами администратора)")
+	purge := fs.Bool("purge", false, "удалить также настройки и журналы")
+	keep := fs.Bool("keep", false, "сохранить настройки и журналы (без вопроса)")
+	result := fs.String("result", "", "файл для сообщения об ошибке (внутреннее)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *do {
+		return installer.DoUninstall(*purge, *result)
+	}
+	return installer.Uninstall(*purge, !*purge && !*keep)
+}
+
+func dataDir() string { return installer.DataDir() }
 
 func exeDir() string {
 	exe, err := os.Executable()

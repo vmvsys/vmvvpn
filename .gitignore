@@ -1,7 +1,8 @@
 # бинарники и зависимости сборки (скачиваются build.sh)
 /deps/cache/
 /dist/
-/internal/payload/payload.zip
+/internal/payload/files/*
+!/internal/payload/files/.gitkeep
 *.exe
 *.dll
 *.dat
