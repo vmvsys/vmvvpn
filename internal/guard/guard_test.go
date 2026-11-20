@@ -3,7 +3,6 @@ package guard
 import (
 	"context"
 	"testing"
-	"time"
 
 	"vmvvpn/internal/settings"
 	"vmvvpn/internal/sub"
@@ -55,12 +54,12 @@ func TestParamsFrom(t *testing.T) {
 	s := settings.Default()
 	s.IPv6 = "proxy"
 	s.BlockQUIC = false
-	p := ParamsFrom(s, srvs("a")[0], "1.2.3.4")
+	p := ParamsFrom(s, srvs("a")[0], "1.2.3.4", nil)
 	if p.IPv6Block || p.BlockQUIC || p.ConnectAddr != "1.2.3.4" || !p.BypassRU {
 		t.Fatalf("%+v", p)
 	}
 	s.IPv6 = "block"
-	if !ParamsFrom(s, srvs("a")[0], "").IPv6Block {
+	if !ParamsFrom(s, srvs("a")[0], "", nil).IPv6Block {
 		t.Fatal("ipv6=block должен давать IPv6Block")
 	}
 }
@@ -72,18 +71,16 @@ func TestNetSignatureStable(t *testing.T) {
 	}
 }
 
-func TestSleepCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	start := time.Now()
-	if sleep(ctx, 5*time.Second) {
-		t.Fatal("sleep должен вернуть false при отмене")
+func TestPickExactBeatsSubstring(t *testing.T) {
+	s := srvs("DE-1", "DE-10", "DE-1-fast")
+	if got := Pick(s, "DE-1", 0).Remark; got != "DE-1" {
+		t.Fatalf("точное имя должно быть первым: %s", got)
 	}
-	if time.Since(start) > time.Second {
-		t.Fatal("sleep не прервался")
+	if got := Pick(s, "de-10", 0).Remark; got != "DE-10" {
+		t.Fatalf("регистр не важен: %s", got)
 	}
-	if !sleep(context.Background(), 10*time.Millisecond) {
-		t.Fatal("sleep должен вернуть true по таймеру")
+	if got := Pick(s, "DE-1", 1).Remark; got != "DE-10" {
+		t.Fatalf("после точного — похожие: %s", got)
 	}
 }
 

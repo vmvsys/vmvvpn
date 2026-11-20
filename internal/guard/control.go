@@ -1,0 +1,97 @@
+package guard
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"vmvvpn/internal/netfetch"
+	"vmvvpn/internal/settings"
+)
+
+// Settings возвращает текущие настройки.
+func (g *Guard) Settings() settings.Settings { return g.loadSettings() }
+
+// SaveSettings проверяет и сохраняет настройки, затем будит надзирателя.
+func (g *Guard) SaveSettings(s settings.Settings) error {
+	s.Normalize()
+	if s.SubscriptionURL != "" {
+		if err := netfetch.Validate(s.SubscriptionURL); err != nil {
+			return errors.New("ссылка на подписку: " + err.Error())
+		}
+	}
+	if s.RulesURL != "" {
+		if err := netfetch.Validate(s.RulesURL); err != nil {
+			return errors.New("ссылка на правила: " + err.Error())
+		}
+	}
+	if err := settings.Save(g.settingsPath(), s); err != nil {
+		return err
+	}
+	g.cur.Store(s)
+	g.update(func(st *State) {
+		st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
+		st.SubURLSet = s.SubscriptionURL != ""
+	})
+	signal(g.wake)
+	signal(g.kick)
+	return nil
+}
+
+// SetEnabled включает или ставит на паузу туннель. Служба при этом остаётся установленной.
+func (g *Guard) SetEnabled(on bool) error {
+	s := g.loadSettings()
+	if on && s.SubscriptionURL == "" && len(s.Links) == 0 {
+		return errors.New("сначала укажите ссылку на подписку в настройках")
+	}
+	s.Enabled = on
+	if on {
+		g.probeStreak, g.failStreak = 0, 0
+		g.update(func(st *State) { st.Phase, st.Attempts, st.LastError = PhaseConnecting, 0, "" })
+	}
+	if err := settings.Save(g.settingsPath(), s); err != nil {
+		return err
+	}
+	g.logf("VPN %s пользователем", map[bool]string{true: "включён", false: "выключен"}[on])
+	g.update(func(st *State) {
+		st.Enabled = on
+		if !on {
+			st.Phase = PhaseOff
+		}
+	})
+	signal(g.wake)
+	return nil
+}
+
+// RefreshNow обновляет подписку и правила немедленно (кнопка «Обновить сейчас»).
+func (g *Guard) RefreshNow(ctx context.Context) RefreshResult {
+	s := g.loadSettings()
+	g.logf("обновление по кнопке")
+	return g.refreshAll(ctx, s, true, true, true)
+}
+
+// LogTail возвращает последние n строк журнала службы (там нет секретов: ссылки маскируются).
+func (g *Guard) LogTail(n int) []string {
+	path := filepath.Join(g.opt.DataDir, "logs", "vmvvpn.log")
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var lines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	for sc.Scan() {
+		lines = append(lines, strings.TrimRight(sc.Text(), "\r"))
+		if len(lines) > n*2 {
+			lines = lines[len(lines)-n:]
+		}
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
+}

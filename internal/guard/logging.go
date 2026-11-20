@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 )
 
@@ -58,7 +59,22 @@ func (w *rotWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// OpenLogger создаёт журнал с ротацией (2 МБ). Если tee == true, дублирует вывод в консоль.
+// urlRe находит ссылки с путём или параметрами: в них обычно секретный токен.
+var urlRe = regexp.MustCompile(`(?i)(https?://[^/\s"'<>]+)/[^\s"'<>]*`)
+
+// redactWriter — страховка: что бы ни попало в журнал, пути и токены в ссылках заменяются на «…».
+type redactWriter struct{ w io.Writer }
+
+func (r redactWriter) Write(p []byte) (int, error) {
+	clean := urlRe.ReplaceAll(p, []byte("$1/…"))
+	if _, err := r.w.Write(clean); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// OpenLogger создаёт журнал с ротацией (2 МБ, один архив .1). Если tee == true, дублирует вывод в консоль.
+// Полные ссылки (подписки, правил) в журнал не попадают.
 func OpenLogger(path string, tee bool) *log.Logger {
 	w, err := newRotWriter(path, 2<<20)
 	var out io.Writer = os.Stderr
@@ -68,5 +84,5 @@ func OpenLogger(path string, tee bool) *log.Logger {
 			out = io.MultiWriter(os.Stdout, w)
 		}
 	}
-	return log.New(out, "", log.LstdFlags)
+	return log.New(redactWriter{out}, "", log.LstdFlags)
 }

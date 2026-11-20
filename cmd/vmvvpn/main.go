@@ -288,7 +288,7 @@ func cmdConfig(args []string) error {
 	}
 	srv := servers[*n]
 	connect := srv.Address
-	p := guard.ParamsFrom(s, srv, connect)
+	p := guard.ParamsFrom(s, srv, connect, nil)
 	p.UseMethodKey = *method
 	p.NoGeo = *noGeo
 	data, err := xcfg.Build(p)

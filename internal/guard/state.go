@@ -5,22 +5,42 @@ import (
 	"path/filepath"
 	"time"
 
+	"vmvvpn/internal/rules"
 	"vmvvpn/internal/settings"
 )
 
-// State — состояние, которое пишется в state.json (для команды status и будущего значка в трее).
+// Фазы работы, которые показывает значок и окно.
+const (
+	PhaseOff        = "off"        // выключено пользователем
+	PhaseConnecting = "connecting" // поднимаем туннель или пробуем другой сервер
+	PhaseOn         = "on"         // туннель работает
+	PhaseError      = "error"      // нужна помощь: нет серверов, нет файлов и т.п.
+)
+
+// State — состояние, которое пишется в state.json и отдаётся окну и значку.
 type State struct {
-	Version     string    `json:"version"`
-	Running     bool      `json:"running"`
-	Healthy     bool      `json:"healthy"`
-	Server      string    `json:"server"`
-	Address     string    `json:"address"`
-	Servers     int       `json:"servers"`
-	PID         int       `json:"xray_pid"`
-	Since       time.Time `json:"since"`
-	LastRefresh time.Time `json:"last_refresh"`
-	LastError   string    `json:"last_error"`
-	Updated     time.Time `json:"updated"`
+	Version  string `json:"version"`
+	Enabled  bool   `json:"enabled"`
+	Phase    string `json:"phase"`
+	Running  bool   `json:"running"`
+	Healthy  bool   `json:"healthy"`
+	UDP      string `json:"udp"`      // "", "ok", "fail": результат проверки UDP (STUN) через туннель
+	Attempts int    `json:"attempts"` // сколько подряд неудачных попыток подключения (0 — всё хорошо)
+
+	Server  string   `json:"server"` // имя текущего сервера
+	Address string   `json:"address"`
+	Servers int      `json:"servers"`
+	Names   []string `json:"server_names,omitempty"` // для выбора сервера в окне
+	PID     int      `json:"xray_pid"`
+
+	Since        time.Time    `json:"since"`
+	LastRefresh  time.Time    `json:"last_refresh"` // последнее удачное обновление подписки
+	SubError     string       `json:"sub_error,omitempty"`
+	SubURLSet    bool         `json:"sub_url_set"`
+	LastError    string       `json:"last_error"`
+	Updated      time.Time    `json:"updated"`
+	Rules        rules.Status `json:"rules"`
+	PreferredSrv string       `json:"preferred_server"`
 }
 
 func (g *Guard) update(f func(st *State)) {
@@ -28,9 +48,20 @@ func (g *Guard) update(f func(st *State)) {
 	f(&g.state)
 	g.state.Version = g.opt.Version
 	g.state.Updated = time.Now()
-	data, err := json.MarshalIndent(g.state, "", "  ")
+	snap := g.state
 	g.mu.Unlock()
-	if err == nil {
+	snap.Rules = g.rules.Status()
+	if data, err := json.MarshalIndent(snap, "", "  "); err == nil {
 		_ = settings.WriteFileAtomic(filepath.Join(g.opt.DataDir, "state.json"), data, 0o600)
 	}
+}
+
+// Snapshot возвращает копию текущего состояния.
+func (g *Guard) Snapshot() State {
+	g.mu.Lock()
+	st := g.state
+	st.Names = append([]string(nil), g.state.Names...)
+	g.mu.Unlock()
+	st.Rules = g.rules.Status()
+	return st
 }

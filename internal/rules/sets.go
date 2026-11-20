@@ -8,6 +8,9 @@ import (
 	"sync"
 )
 
+// MaxSetEntries — предел суммарного числа записей во всех списках.
+const MaxSetEntries = 1_500_000
+
 // Set — загруженный список RULE-SET или DOMAIN-SET.
 type Set struct {
 	Kind   string // RULE-SET | DOMAIN-SET
@@ -138,6 +141,13 @@ func LoadSets(ctx context.Context, cfg *Config, f Fetcher, mask func(string) str
 		}()
 	}
 	wg.Wait()
+	total := 0
+	for _, set := range out {
+		total += len(set.Rules)
+	}
+	if total > MaxSetEntries {
+		errs = append(errs, fmt.Sprintf("в списках слишком много записей (%d, максимум %d)", total, MaxSetEntries))
+	}
 	if len(errs) > 0 {
 		sort.Strings(errs)
 		return nil, fmt.Errorf("не удалось получить списки правил: %s", strings.Join(errs, "; "))

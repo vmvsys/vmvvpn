@@ -1,21 +1,25 @@
-// Package guard — надзиратель: держит запущенным Xray с TUN, обновляет подписку,
-// проверяет работоспособность туннеля и при сбоях перезапускает или меняет сервер.
+// Package guard — надзиратель: держит запущенным Xray с TUN, обновляет подписку и правила,
+// проверяет работоспособность туннеля и при сбоях перезапускает его или меняет сервер.
 package guard
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"vmvvpn/internal/netfetch"
+	"vmvvpn/internal/rules"
 	"vmvvpn/internal/settings"
 	"vmvvpn/internal/sub"
 	"vmvvpn/internal/xcfg"
@@ -24,7 +28,7 @@ import (
 // Options — параметры надзирателя.
 type Options struct {
 	InstallDir string // здесь лежат xray.exe, wintun.dll, geoip.dat, geosite.dat
-	DataDir    string // settings.json, кэш подписки, журналы, state.json
+	DataDir    string // settings.json, кэши, журналы, state.json
 	Version    string
 	Log        *log.Logger
 }
@@ -36,27 +40,59 @@ type Guard struct {
 	mu    sync.Mutex
 	state State
 
-	idx         int  // смещение выбранного сервера (для ротации)
-	probeStreak int  // подряд завершённых из-за проверки сессий
-	methodKey   bool // какой вариант ключа транспорта принял Xray
-	lastFetch   time.Time
-	resume      <-chan struct{} // сигнал выхода из сна от менеджера служб (Windows)
-}
+	cur   atomic.Value // settings.Settings, последние прочитанные (для опций правил)
+	curK  atomic.Value // string, ключ сервера текущей сессии
+	rules *rules.Manager
+	ref   refresher
 
-// SetResume подключает источник событий выхода из сна (от менеджера служб).
-func (g *Guard) SetResume(ch <-chan struct{}) { g.resume = ch }
+	geoOnce sync.Once
+	geo     map[string]bool
+
+	idx         int // смещение выбранного сервера (для ротации)
+	probeStreak int
+	failStreak  int // подряд неудачных сессий (для статуса «пробую другой сервер»)
+
+	resume  <-chan struct{} // выход из сна от менеджера служб (Windows)
+	wake    chan struct{}   // настройки изменены
+	restart chan struct{}   // правила/подписка изменились: перезапустить сессию
+	kick    chan struct{}   // запустить обновление немедленно
+}
 
 // New создаёт надзирателя.
 func New(o Options) *Guard {
 	if o.Log == nil {
 		o.Log = log.Default()
 	}
-	return &Guard{opt: o}
+	g := &Guard{
+		opt:     o,
+		wake:    make(chan struct{}, 1),
+		restart: make(chan struct{}, 1),
+		kick:    make(chan struct{}, 1),
+	}
+	g.cur.Store(settings.Default())
+	g.curK.Store("")
+	g.rules = rules.NewManager(filepath.Join(o.DataDir, "rules"), g.rulesOptions, g.logf)
+	g.rules.SetValidator(g.validateRules)
+	return g
 }
+
+// SetResume подключает источник событий выхода из сна (от менеджера служб).
+func (g *Guard) SetResume(ch <-chan struct{}) { g.resume = ch }
 
 func (g *Guard) logf(format string, a ...any) { g.opt.Log.Printf(format, a...) }
 
 func (g *Guard) settingsPath() string { return filepath.Join(g.opt.DataDir, "settings.json") }
+
+func (g *Guard) loadSettings() settings.Settings {
+	s, err := settings.Load(g.settingsPath())
+	if err != nil {
+		g.logf("%v — используются настройки по умолчанию", err)
+	}
+	g.cur.Store(s)
+	return s
+}
+
+func (g *Guard) curKey() string { return g.curK.Load().(string) }
 
 func xrayName() string {
 	if isWindows {
@@ -65,16 +101,71 @@ func xrayName() string {
 	return "xray"
 }
 
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (g *Guard) requestRestart() { signal(g.restart) }
+
+// ---------- правила ----------
+
+func (g *Guard) rulesOptions() rules.Options {
+	s := g.cur.Load().(settings.Settings)
+	g.geoOnce.Do(func() {
+		if codes, err := rules.LoadGeoIPCodes(filepath.Join(g.opt.InstallDir, "geoip.dat")); err == nil {
+			g.geo = codes
+		}
+	})
+	opt := rules.Options{IPv6Block: s.IPv6 == "block", BlockQUIC: s.BlockQUIC, FallbackDNS: s.TunDNS}
+	if g.geo != nil {
+		codes := g.geo
+		opt.GeoIPKnown = func(c string) bool { return codes[c] }
+	}
+	return opt
+}
+
+// validateRules проверяет готовые правила настоящим Xray (xray run -test) на фиктивном сервере.
+func (g *Guard) validateRules(ctx context.Context, c *rules.Compiled) error {
+	if _, err := os.Stat(filepath.Join(g.opt.InstallDir, xrayName())); err != nil {
+		return nil // Xray не установлен (разработка): проверка невозможна
+	}
+	srv, err := sub.ParseLink("vless://11111111-2222-3333-4444-555555555555@203.0.113.10:443?type=tcp&security=reality&pbk=wyrTc-dGaBvkzL1GmgYqrcwPKHuiFxUeD1dnzHFRHE8&sid=ab12&sni=www.example.com#check")
+	if err != nil {
+		return err
+	}
+	s := g.cur.Load().(settings.Settings)
+	data, err := xcfg.Build(ParamsFrom(s, srv, srv.Address, c))
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(g.opt.DataDir, "xray-check.json")
+	if err := settings.WriteFileAtomic(path, data, 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	out, err := g.testConfig(ctx, path)
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, tail(out, 300))
+	}
+	return nil
+}
+
+// ---------- главный цикл ----------
+
 type endReason int
 
 const (
 	endCtx     endReason = iota // остановка службы
 	endExit                     // Xray завершился сам
-	endConfig                   // не удалось подготовить/запустить
+	endConfig                   // не удалось подготовить или запустить
 	endProbe                    // туннель не отвечает
-	endRefresh                  // изменилась подписка или настройки
+	endRefresh                  // изменились подписка, правила или настройки
 	endResume                   // выход из сна
 	endNetwork                  // сменилась сеть
+	endDisable                  // пользователь выключил VPN
 )
 
 type sessionResult struct {
@@ -86,45 +177,84 @@ type sessionResult struct {
 // Run работает, пока контекст не отменён.
 func (g *Guard) Run(ctx context.Context) {
 	g.logf("VMVVPN %s запущен", g.opt.Version)
+	s := g.loadSettings()
+	g.update(func(st *State) { st.Enabled = s.Enabled; st.Phase = PhaseOff; st.SubURLSet = s.SubscriptionURL != "" })
+	g.rules.LoadCached(ctx, s.RulesURL)
+	g.loadServers(ctx, s, fetchCacheOnly)
+
+	go g.refreshLoop(ctx)
 	fast := 0
+	first := true
 	for ctx.Err() == nil {
-		s, err := settings.Load(g.settingsPath())
-		if err != nil {
-			g.logf("%v — используются настройки по умолчанию", err)
+		s = g.loadSettings()
+		g.update(func(st *State) {
+			st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
+			st.SubURLSet = s.SubscriptionURL != ""
+		})
+		if !s.Enabled {
+			g.update(func(st *State) {
+				st.Phase, st.Running, st.Healthy, st.PID, st.Attempts, st.LastError = PhaseOff, false, false, 0, 0, ""
+			})
+			g.idle(ctx)
+			continue
 		}
-		servers := g.loadServers(ctx, s, false)
-		g.update(func(st *State) { st.Servers = len(servers) })
+
+		// первый запуск без кэша: подписка и правила нужны до подъёма туннеля (сейчас он ещё выключен — загрузка прямая)
+		if first {
+			first = false
+			if g.loadServers(ctx, s, fetchCacheOnly); g.Snapshot().Servers == 0 || (s.RulesURL != "" && g.rules.Active() == nil) {
+				ictx, cancel := context.WithTimeout(ctx, 40*time.Second)
+				g.refreshAll(ictx, s, g.Snapshot().Servers == 0, s.RulesURL != "" && g.rules.Active() == nil, false)
+				cancel()
+			}
+		}
+
+		servers := g.loadServers(ctx, s, fetchIfStale)
 		if len(servers) == 0 {
-			g.fail("нет серверов: проверьте subscription_url в settings.json")
-			if !sleep(ctx, 30*time.Second) {
-				break
+			msg := "нет серверов: проверьте ссылку подписки"
+			if s.SubscriptionURL == "" {
+				msg = "не указана ссылка на подписку"
+			}
+			g.fail(msg)
+			g.update(func(st *State) { st.Phase = PhaseError })
+			if !g.waitEvent(ctx, 30*time.Second) {
+				return
 			}
 			continue
 		}
 
 		srv := Pick(servers, s.PreferredServer, g.idx)
+		g.update(func(st *State) { st.Phase = PhaseConnecting })
 		res := g.session(ctx, s, srv)
+		g.curK.Store("")
 		g.update(func(st *State) { st.Running = false; st.Healthy = false; st.PID = 0 })
 
 		switch res.reason {
 		case endCtx:
 			g.logf("служба остановлена")
 			return
+		case endDisable:
+			g.logf("VPN выключен пользователем")
+			g.failStreak = 0
+			continue
 		case endProbe:
 			g.probeStreak++
+			g.failStreak++
 			if g.probeStreak%2 == 0 {
 				g.idx++
 				g.logf("туннель не отвечает повторно — переключаюсь на следующий сервер")
 			}
 			fast = 0
-			sleep(ctx, 3*time.Second)
+			g.setAttempts()
+			g.waitEvent(ctx, 3*time.Second)
 		case endRefresh, endResume, endNetwork:
 			if res.healthy {
-				g.probeStreak = 0
+				g.probeStreak, g.failStreak = 0, 0
 			}
 			fast = 0
-			sleep(ctx, 4*time.Second)
+			g.waitEvent(ctx, 4*time.Second)
 		default: // endExit, endConfig
+			g.failStreak++
 			if res.lived < 30*time.Second {
 				fast++
 			} else {
@@ -135,17 +265,46 @@ func (g *Guard) Run(ctx context.Context) {
 				fast = 0
 				g.logf("три быстрых сбоя подряд — переключаюсь на следующий сервер")
 			}
+			g.setAttempts()
 			wait := time.Duration(min(fast*5+3, 60)) * time.Second
 			if res.reason == endConfig {
 				wait = 30 * time.Second
 			}
-			sleep(ctx, wait)
+			g.waitEvent(ctx, wait)
 		}
 	}
 }
 
+func (g *Guard) setAttempts() {
+	n := g.failStreak
+	g.update(func(st *State) { st.Attempts = n })
+}
+
+// waitEvent ждёт таймаут, смену настроек или остановку; false — остановка службы.
+func (g *Guard) waitEvent(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+	case <-g.wake:
+	case <-g.restart:
+	}
+	return true
+}
+
+// idle ждёт, пока VPN выключен: обновления продолжаются в фоне (refreshLoop), здесь только ожидание.
+func (g *Guard) idle(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-g.wake:
+	case <-g.restart:
+	}
+}
+
 // ParamsFrom собирает параметры генератора конфига из настроек.
-func ParamsFrom(s settings.Settings, srv sub.Server, connect string) xcfg.Params {
+func ParamsFrom(s settings.Settings, srv sub.Server, connect string, r *rules.Compiled) xcfg.Params {
 	return xcfg.Params{
 		Server:        srv,
 		ConnectAddr:   connect,
@@ -156,21 +315,31 @@ func ParamsFrom(s settings.Settings, srv sub.Server, connect string) xcfg.Params
 		BlockDNSLeak:  s.BlockDNSLeak,
 		TunDNS:        s.TunDNS,
 		LogLevel:      s.LogLevel,
+		UDPMode:       s.UDPMode,
+		Rules:         r,
 	}
 }
 
-// Pick выбирает сервер: сначала предпочитаемые, затем остальные; idx — смещение для ротации.
+// Pick выбирает сервер: сначала выбранный пользователем (точное имя), затем похожие по названию,
+// затем остальные; idx — смещение для ротации при сбоях.
 func Pick(servers []sub.Server, preferred string, idx int) sub.Server {
 	p := strings.ToLower(strings.TrimSpace(preferred))
 	ordered := make([]sub.Server, 0, len(servers))
-	match := func(s sub.Server) bool { return p != "" && strings.Contains(strings.ToLower(s.Remark), p) }
-	for _, s := range servers {
-		if match(s) {
-			ordered = append(ordered, s)
+	used := make([]bool, len(servers))
+	if p != "" {
+		for i, s := range servers {
+			if strings.ToLower(strings.TrimSpace(s.Remark)) == p {
+				ordered, used[i] = append(ordered, s), true
+			}
+		}
+		for i, s := range servers {
+			if !used[i] && strings.Contains(strings.ToLower(s.Remark), p) {
+				ordered, used[i] = append(ordered, s), true
+			}
 		}
 	}
-	for _, s := range servers {
-		if !match(s) {
+	for i, s := range servers {
+		if !used[i] {
 			ordered = append(ordered, s)
 		}
 	}
@@ -178,61 +347,6 @@ func Pick(servers []sub.Server, preferred string, idx int) sub.Server {
 		idx = 0
 	}
 	return ordered[idx%len(ordered)]
-}
-
-// ---------- подписка ----------
-
-func (g *Guard) loadServers(ctx context.Context, s settings.Settings, force bool) []sub.Server {
-	if s.SubscriptionURL != "" {
-		cache := filepath.Join(g.opt.DataDir, "subscription.cache")
-		fi, statErr := os.Stat(cache)
-		stale := statErr != nil || time.Since(fi.ModTime()) > time.Duration(s.RefreshMinutes)*time.Minute
-		if (force || stale) && time.Since(g.lastFetch) > 45*time.Second {
-			g.lastFetch = time.Now()
-			servers, err := g.fetchAndCache(ctx, s, cache)
-			if err == nil {
-				return servers
-			}
-			g.logf("обновление подписки (%s) не удалось: %v", sub.MaskURL(s.SubscriptionURL), err)
-			g.update(func(st *State) { st.LastError = "подписка не обновилась: " + err.Error() })
-		}
-		if body, err := os.ReadFile(cache); err == nil {
-			if res, err := sub.Decode(body); err == nil {
-				return res.Servers
-			}
-		}
-	}
-	return parseLinks(s.Links)
-}
-
-func (g *Guard) fetchAndCache(ctx context.Context, s settings.Settings, cache string) ([]sub.Server, error) {
-	body, err := sub.Fetch(ctx, s.SubscriptionURL)
-	if err != nil {
-		return nil, err
-	}
-	res, err := sub.Decode(body)
-	if err != nil {
-		return nil, err
-	}
-	for _, sk := range res.Skipped {
-		g.logf("пропущено: %s", sk)
-	}
-	if err := settings.WriteFileAtomic(cache, body, 0o600); err != nil {
-		g.logf("не удалось сохранить кэш подписки: %v", err)
-	}
-	g.logf("подписка обновлена: серверов %d", len(res.Servers))
-	g.update(func(st *State) { st.LastRefresh = time.Now(); st.Servers = len(res.Servers) })
-	return res.Servers, nil
-}
-
-func parseLinks(links []string) []sub.Server {
-	var out []sub.Server
-	for _, l := range links {
-		if srv, err := sub.ParseLink(l); err == nil {
-			out = append(out, srv)
-		}
-	}
-	return out
 }
 
 // ---------- подготовка конфига ----------
@@ -244,7 +358,7 @@ func (g *Guard) prepCmd(cmd *exec.Cmd) {
 }
 
 func (g *Guard) testConfig(ctx context.Context, path string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(g.opt.InstallDir, xrayName()), "run", "-test", "-c", path)
 	g.prepCmd(cmd)
@@ -253,42 +367,35 @@ func (g *Guard) testConfig(ctx context.Context, path string) (string, error) {
 }
 
 // prepareConfig собирает конфиг и проверяет его самим Xray (xray run -test).
-// Если проверка не проходит, пробует запасные варианты: другое имя ключа транспорта
-// и режим без geoip.dat.
-func (g *Guard) prepareConfig(ctx context.Context, s settings.Settings, srv sub.Server, connect string) (string, error) {
+// Если проверка не проходит из-за geoip.dat, повторяет без правила geoip:ru.
+func (g *Guard) prepareConfig(ctx context.Context, s settings.Settings, srv sub.Server, connect string, r *rules.Compiled) (string, string, error) {
 	path := filepath.Join(g.opt.DataDir, "xray.json")
-	type variant struct{ method, noGeo bool }
-	first := g.methodKey
-	variants := []variant{{first, false}, {!first, false}}
-	if s.BypassRU {
-		variants = append(variants, variant{first, true}, variant{!first, true})
+	variants := []bool{false}
+	if s.BypassRU && r == nil {
+		variants = append(variants, true)
 	}
 	var lastErr error
-	for _, v := range variants {
-		p := ParamsFrom(s, srv, connect)
-		p.UseMethodKey = v.method
-		p.NoGeo = v.noGeo
+	for _, noGeo := range variants {
+		p := ParamsFrom(s, srv, connect, r)
+		p.NoGeo = noGeo
 		data, err := xcfg.Build(p)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if err := settings.WriteFileAtomic(path, data, 0o600); err != nil {
-			return "", err
+			return "", "", err
 		}
 		out, err := g.testConfig(ctx, path)
 		if err == nil {
-			if v.method != g.methodKey {
-				g.logf("Xray принял вариант ключа транспорта method=%v", v.method)
-			}
-			g.methodKey = v.method
-			if v.noGeo {
+			if noGeo {
 				g.logf("предупреждение: geoip.dat не читается, правило geoip:ru отключено")
 			}
-			return path, nil
+			sum := sha256.Sum256(data)
+			return path, hex.EncodeToString(sum[:8]), nil
 		}
 		lastErr = fmt.Errorf("проверка конфига: %v: %s", err, tail(out, 400))
 	}
-	return "", lastErr
+	return "", "", lastErr
 }
 
 func tail(s string, n int) string {
@@ -336,12 +443,12 @@ func ResolveHost(ctx context.Context, host, resolver string) (string, error) {
 	return "", fmt.Errorf("у %s нет IP-адресов", h)
 }
 
-// ---------- сессия ----------
-
 func (g *Guard) fail(msg string) {
-	g.logf("%s", msg)
+	g.logf("%s", netfetch.MaskText(msg))
 	g.update(func(st *State) { st.LastError = msg; st.Healthy = false })
 }
+
+// ---------- сессия ----------
 
 func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server) sessionResult {
 	start := time.Now()
@@ -355,11 +462,13 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 	exe := filepath.Join(g.opt.InstallDir, xrayName())
 	if _, err := os.Stat(exe); err != nil {
 		g.fail("не найден " + xrayName() + " рядом с программой")
+		g.update(func(st *State) { st.Phase = PhaseError })
 		return finish(endConfig)
 	}
 	if isWindows {
 		if _, err := os.Stat(filepath.Join(g.opt.InstallDir, "wintun.dll")); err != nil {
 			g.fail("не найден wintun.dll рядом с программой")
+			g.update(func(st *State) { st.Phase = PhaseError })
 			return finish(endConfig)
 		}
 	}
@@ -369,14 +478,24 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 		g.fail(err.Error())
 		return finish(endConfig)
 	}
-	cfgPath, err := g.prepareConfig(ctx, s, srv, connect)
+	// сигналы, накопившиеся до этого момента, уже учтены: конфиг собирается из свежих данных
+	for _, ch := range []chan struct{}{g.restart, g.wake} {
+		select {
+		case <-ch:
+		default:
+		}
+	}
+	activeRules := g.rules.Active()
+	cfgPath, cfgKey, err := g.prepareConfig(ctx, s, srv, connect, activeRules)
 	if err != nil {
 		g.fail(err.Error())
+		g.update(func(st *State) { st.Phase = PhaseError })
 		return finish(endConfig)
 	}
+	g.curK.Store(srv.Key())
 
+	g.logf("конфиг Xray подготовлен (отпечаток %s, правил маршрутизации: %d)", cfgKey, g.activeRuleCount(activeRules))
 	netBase := netSignature()
-	settingsMod := fileModTime(g.settingsPath())
 
 	lf := openAppend(filepath.Join(g.opt.DataDir, "logs", "xray.log"), 5<<20)
 	cmd := exec.Command(exe, "run", "-c", cfgPath)
@@ -390,11 +509,13 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 		g.fail(fmt.Sprintf("не удалось запустить Xray: %v", err))
 		return finish(endConfig)
 	}
+	attachToJob(cmd) // если служба упадёт, Xray и его TUN не останутся висеть
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	g.logf("запущен Xray (pid %d): %s → %s", cmd.Process.Pid, srv.String(), connect)
 	g.update(func(st *State) {
-		st.Running, st.Healthy = true, false
+		st.Running, st.Healthy, st.UDP = true, false, ""
+		st.Phase = PhaseConnecting
 		st.Server, st.Address = srv.Remark, fmt.Sprintf("%s:%d", srv.Address, srv.Port)
 		st.PID, st.Since, st.LastError = cmd.Process.Pid, time.Now(), ""
 	})
@@ -406,19 +527,49 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 		}
 	}
 
-	const probeEvery = 20 * time.Second
-	graceC := time.After(25 * time.Second)
-	graceDone := false
-	probeT := time.NewTicker(probeEvery)
+	// Пока туннель не поднялся, проверяем часто, чтобы быстро показать «включено».
+	const fastEvery, slowEvery = 3 * time.Second, 20 * time.Second
+	graceUntil := time.Now().Add(30 * time.Second)
+	probeT := time.NewTicker(fastEvery)
 	defer probeT.Stop()
 	netT := time.NewTicker(5 * time.Second)
 	defer netT.Stop()
-	refreshT := time.NewTicker(time.Duration(s.RefreshMinutes) * time.Minute)
-	defer refreshT.Stop()
+	udpT := time.NewTicker(90 * time.Second)
+	defer udpT.Stop()
 
 	lastTick := time.Now().Round(0) // Round(0) убирает монотонные часы: считаем по настенным, они идут и во сне
 	fails := 0
 	netPending := ""
+	probing := false
+	probeDone := make(chan bool, 1)
+
+	runProbe := func() {
+		if probing {
+			return
+		}
+		probing = true
+		go func() { probeDone <- probeAny(ctx, s.ProbeURL) }()
+	}
+	checkUDP := func() {
+		go func() {
+			uctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			ip, ok := udpCheck(uctx)
+			state := "fail"
+			if ok {
+				state = "ok"
+			}
+			prev := g.Snapshot().UDP
+			g.update(func(st *State) { st.UDP = state })
+			if prev != state {
+				if ok {
+					g.logf("UDP через туннель работает (STUN: внешний адрес %s)", ip)
+				} else {
+					g.logf("предупреждение: UDP через туннель не прошёл (STUN недоступен)")
+				}
+			}
+		}()
+	}
 
 	for {
 		select {
@@ -435,45 +586,84 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 			stop()
 			return finish(endResume)
 
-		case <-graceC:
-			graceDone = true
-			graceC = nil
+		case <-g.restart:
+			g.logf("правила или подписка изменились — перезапуск туннеля")
+			stop()
+			return finish(endRefresh)
+
+		case <-g.wake:
+			s2 := g.loadSettings()
+			if !s2.Enabled {
+				stop()
+				return finish(endDisable)
+			}
+			servers := g.loadServers(ctx, s2, fetchCacheOnly)
+			if s2.PreferredServer != s.PreferredServer {
+				g.idx = 0 // пользователь выбрал сервер сам: начинаем с него
+			}
+			if len(servers) == 0 {
+				continue
+			}
+			want := Pick(servers, s2.PreferredServer, g.idx)
+			if want.Key() != srv.Key() || g.configKey(s2, want) != g.configKey(s, srv) {
+				g.logf("настройки изменены — перезапуск с новыми настройками")
+				stop()
+				return finish(endRefresh)
+			}
+			if s2.SubscriptionURL != s.SubscriptionURL || s2.RulesURL != s.RulesURL {
+				signal(g.kick)
+			}
+			s = s2
 
 		case <-probeT.C:
 			now := time.Now().Round(0)
 			gap := now.Sub(lastTick)
 			lastTick = now
-			if gap > 3*probeEvery {
+			if gap > 3*slowEvery {
 				g.logf("обнаружен выход из сна (пауза %s) — перезапуск туннеля", gap.Round(time.Second))
 				stop()
 				return finish(endResume)
 			}
-			if !graceDone {
-				continue
-			}
-			if probe(ctx, s.ProbeURL) {
+			runProbe()
+
+		case ok := <-probeDone:
+			probing = false
+			if ok {
 				if !res.healthy {
 					g.logf("туннель работает")
+					g.failStreak, g.probeStreak = 0, 0
+					probeT.Reset(slowEvery)
+					checkUDP()
 				}
-				res.healthy = true
-				fails = 0
-				g.update(func(st *State) { st.Healthy = true; st.LastError = "" })
-			} else {
-				fails++
-				g.logf("проверка туннеля не прошла (%d из 3)", fails)
-				g.update(func(st *State) { st.Healthy = false })
-				if fails >= 3 {
-					stop()
-					return finish(endProbe)
+				if fails > 0 {
+					probeT.Reset(slowEvery)
 				}
+				res.healthy, fails = true, 0
+				g.update(func(st *State) { st.Healthy, st.Phase, st.LastError, st.Attempts = true, PhaseOn, "", 0 })
+				continue
+			}
+			if time.Now().Before(graceUntil) && !res.healthy {
+				continue // идёт подъём туннеля: не считаем неудачи
+			}
+			fails++
+			limit := 3
+			if !res.healthy {
+				limit = 4
+			}
+			g.logf("проверка туннеля не прошла (%d из %d)", fails, limit)
+			g.update(func(st *State) { st.Healthy, st.Phase = false, PhaseConnecting })
+			probeT.Reset(5 * time.Second)
+			if fails >= limit {
+				stop()
+				return finish(endProbe)
+			}
+
+		case <-udpT.C:
+			if res.healthy {
+				checkUDP()
 			}
 
 		case <-netT.C:
-			if m := fileModTime(g.settingsPath()); !m.Equal(settingsMod) {
-				g.logf("settings.json изменён — перезапуск с новыми настройками")
-				stop()
-				return finish(endRefresh)
-			}
 			sig := netSignature()
 			if sig == netBase {
 				netPending = ""
@@ -485,46 +675,25 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 				return finish(endNetwork)
 			}
 			netPending = sig
-
-		case <-refreshT.C:
-			fresh := g.loadServers(ctx, s, true)
-			if len(fresh) == 0 {
-				continue
-			}
-			found := false
-			for _, f := range fresh {
-				if f.Key() == srv.Key() {
-					found = true
-					break
-				}
-			}
-			if !found {
-				g.logf("выбранный сервер изменился в подписке — перезапуск")
-				stop()
-				return finish(endRefresh)
-			}
 		}
 	}
 }
 
-// probe возвращает true, если через туннель получен любой HTTP-ответ.
-func probe(ctx context.Context, url string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (g *Guard) activeRuleCount(c *rules.Compiled) int {
+	if c == nil {
+		return 0
+	}
+	return len(c.Rules)
+}
+
+// configKey — отпечаток конфига Xray для сервера: меняется, когда нужно перезапускать.
+func (g *Guard) configKey(s settings.Settings, srv sub.Server) string {
+	data, err := xcfg.Build(ParamsFrom(s, srv, "", g.rules.Active()))
 	if err != nil {
-		return false
+		return "err:" + err.Error()
 	}
-	client := &http.Client{
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true, TLSHandshakeTimeout: 6 * time.Second},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	return true
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
 }
 
 // netSignature — отпечаток физических сетевых интерфейсов (имя + IPv4). Меняется при смене Wi-Fi/кабеля.
@@ -561,13 +730,6 @@ func netSignature() string {
 	return strings.Join(parts, ";")
 }
 
-func fileModTime(path string) time.Time {
-	if fi, err := os.Stat(path); err == nil {
-		return fi.ModTime()
-	}
-	return time.Time{}
-}
-
 // openAppend открывает файл для дозаписи, обрезая его, если он превысил max байт.
 func openAppend(path string, max int64) *os.File {
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -580,15 +742,4 @@ func openAppend(path string, max int64) *os.File {
 		return nil
 	}
 	return f
-}
-
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
 }

@@ -16,6 +16,14 @@ type Settings struct {
 	SubscriptionURL string `json:"subscription_url"`
 	// Резерв: готовые ссылки vless://, если подписка недоступна.
 	Links []string `json:"links,omitempty"`
+	// Включён ли туннель. Выключение ставит VPN на паузу, служба остаётся установленной.
+	Enabled bool `json:"enabled"`
+	// Ссылка на конфиг с правилами в синтаксисе Shadowrocket (пусто — весь трафик через VPN).
+	RulesURL string `json:"rules_url"`
+	// Как часто обновлять правила, минуты.
+	RulesRefreshMinutes int `json:"rules_refresh_minutes"`
+	// Режим UDP: "" или "native" — как есть (с flow=xtls-rprx-vision Xray сам включает XUDP); "xudp" — принудительно.
+	UDPMode string `json:"udp_mode"`
 	// Как часто обновлять подписку, минуты.
 	RefreshMinutes int `json:"refresh_minutes"`
 	// Часть названия сервера, который нужно предпочитать (пусто = первый в списке).
@@ -43,8 +51,9 @@ type Settings struct {
 // Default возвращает настройки по умолчанию.
 func Default() Settings {
 	return Settings{
-		RefreshMinutes: 360,
-		BypassRU:       true,
+		RefreshMinutes:      360,
+		RulesRefreshMinutes: 60,
+		BypassRU:            true,
 		BypassDomains: []string{
 			"domain:ru", "domain:su", "domain:xn--p1ai",
 			"domain:yandex.net", "domain:yandex.com", "domain:yastatic.net",
@@ -64,6 +73,16 @@ func (s *Settings) Normalize() {
 	if s.RefreshMinutes < 5 {
 		s.RefreshMinutes = d.RefreshMinutes
 	}
+	if s.RulesRefreshMinutes < 5 {
+		s.RulesRefreshMinutes = d.RulesRefreshMinutes
+	}
+	switch strings.ToLower(strings.TrimSpace(s.UDPMode)) {
+	case "xudp":
+		s.UDPMode = "xudp"
+	default:
+		s.UDPMode = ""
+	}
+	s.RulesURL = strings.TrimSpace(s.RulesURL)
 	s.IPv6 = strings.ToLower(strings.TrimSpace(s.IPv6))
 	if s.IPv6 != "block" && s.IPv6 != "proxy" {
 		s.IPv6 = d.IPv6
