@@ -1,26 +1,17 @@
 {
   "subscription_url": "",
+  "rules_url": "",
+  "enabled": false,
   "refresh_minutes": 360,
+  "rules_refresh_minutes": 60,
   "preferred_server": "",
+  "udp_mode": "",
   "bypass_ru": true,
-  "bypass_domains": [
-    "domain:ru",
-    "domain:su",
-    "domain:xn--p1ai",
-    "domain:yandex.net",
-    "domain:yandex.com",
-    "domain:yastatic.net",
-    "domain:vk.com",
-    "domain:vkuser.net",
-    "domain:userapi.com"
-  ],
+  "bypass_domains": ["domain:ru", "domain:su", "domain:xn--p1ai", "domain:yandex.net", "domain:yandex.com", "domain:yastatic.net", "domain:vk.com", "domain:vkuser.net", "domain:userapi.com"],
   "ipv6": "block",
   "block_quic": true,
   "block_dns_leak": false,
-  "tun_dns": [
-    "1.1.1.1",
-    "8.8.8.8"
-  ],
+  "tun_dns": ["1.1.1.1", "8.8.8.8"],
   "server_resolver": "",
   "probe_url": "https://www.gstatic.com/generate_204",
   "log_level": "warning"
