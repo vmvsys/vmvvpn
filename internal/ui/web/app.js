@@ -1,0 +1,247 @@
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const MARK = {
+    ok: '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.500 3 3 5-6"/></svg>',
+    bad: '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.500v5.500M12 16.500v.01"/></svg>',
+    busy: '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
+  };
+
+  $('logo').innerHTML = VM.LOGO_SVG;
+  $('power').innerHTML = VM.POWER_SVG;
+
+  let state = null;
+  let offline = false;
+  let view = 'home';
+  let loaded = null; // настройки, загруженные с сервера
+  const verdicts = { sub: null, rules: null };
+
+  // ---------- вид ----------
+  function show(name) {
+    view = name;
+    $('home').hidden = name !== 'home';
+    $('settings').hidden = name !== 'settings';
+    $('open-settings').hidden = name !== 'home';
+    if (name === 'settings') { loadSettings(); $('sub-url').focus({ preventScroll: true }); }
+    else { $('power').focus({ preventScroll: true }); }
+    window.scrollTo(0, 0);
+  }
+
+  function render() {
+    const d = VM.describe(state, offline);
+    const p = $('power');
+    p.dataset.phase = d.phase;
+    p.setAttribute('aria-pressed', String(d.phase === 'on' || d.phase === 'connecting'));
+    p.setAttribute('aria-label', d.action === 'off' ? 'Выключить защиту' : d.action === 'on' ? 'Включить защиту' : d.action === 'settings' ? 'Открыть настройки' : 'Загрузка');
+    $('power-wrap').classList.toggle('busy', d.phase === 'connecting');
+    $('status').dataset.phase = d.phase;
+    $('status').textContent = d.title;
+    $('substatus').textContent = d.sub;
+    const s = state || {};
+    $('f-server').textContent = s.server ? s.server : (s.sub_url_set ? 'выберется автоматически' : '—');
+    $('f-updated').textContent = s.sub_url_set ? VM.when(s.last_refresh) : '—';
+    $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
+    $('setup-card').hidden = d.phase !== 'unconfigured';
+    $('footer').textContent = s.version ? 'VMVVPN ' + s.version : '';
+    if (view === 'settings') renderRulesInfo();
+  }
+
+  async function poll() {
+    try { state = await VM.api('GET', '/state'); offline = false; } catch (e) { offline = !!e.offline; }
+    render();
+  }
+
+  // ---------- главная кнопка ----------
+  $('power').addEventListener('click', async () => {
+    const d = VM.describe(state, offline);
+    try {
+      if (d.action === 'settings') return show('settings');
+      if (d.action === 'none') return;
+      state = await VM.api('POST', '/enable', { on: d.action === 'on' });
+      render();
+    } catch (e) {
+      if (e.status === 409) { VM.toast(e.message); show('settings'); } else VM.toast(e.message);
+    }
+  });
+  $('open-settings').addEventListener('click', () => show('settings'));
+  $('setup-go').addEventListener('click', () => show('settings'));
+  $('back').addEventListener('click', () => show('home'));
+  $('cancel').addEventListener('click', () => show('home'));
+
+  // ---------- настройки ----------
+  function fillServers(names, selected) {
+    const sel = $('server');
+    sel.innerHTML = '';
+    sel.add(new Option('Автоматически', ''));
+    (names || []).forEach((n) => sel.add(new Option(n, n)));
+    if (selected && !(names || []).includes(selected)) sel.add(new Option(selected + ' (нет в списке)', selected));
+    sel.value = selected || '';
+  }
+  function setSelect(el, value) {
+    const v = String(value);
+    if (![...el.options].some((o) => o.value === v)) el.add(new Option(v + ' мин', v));
+    el.value = v;
+  }
+
+  async function loadSettings() {
+    try {
+      loaded = await VM.api('GET', '/settings');
+      $('sub-url').value = loaded.subscription_url || '';
+      $('rules-url').value = loaded.rules_url || '';
+      setSelect($('sub-int'), loaded.refresh_minutes);
+      setSelect($('rules-int'), loaded.rules_refresh_minutes);
+      $('udp').value = loaded.udp_mode || '';
+      $('quic').checked = !!loaded.block_quic;
+      $('ipv6').checked = loaded.ipv6 === 'block';
+      fillServers((state || {}).server_names, loaded.preferred_server);
+      verdict('sub', null); verdict('rules', null);
+      renderRulesInfo();
+    } catch (e) { VM.toast(e.message); }
+  }
+
+  function verdict(kind, v) {
+    verdicts[kind] = v;
+    const el = $(kind + '-verdict');
+    el.className = 'verdict' + (v ? ' ' + v.cls : '');
+    el.innerHTML = v ? MARK[v.cls] + '<span></span>' : '';
+    if (v) el.lastChild.textContent = v.text;
+  }
+
+  let checkSeq = { sub: 0, rules: 0 };
+  async function check(kind) {
+    const input = $(kind === 'sub' ? 'sub-url' : 'rules-url');
+    const url = input.value.trim();
+    const mySeq = ++checkSeq[kind];
+    if (!url) { verdict(kind, kind === 'sub' ? { cls: 'bad', text: 'Ссылка не указана.' } : null); return; }
+    verdict(kind, { cls: 'busy', text: 'Проверяю…' });
+    try {
+      const r = await VM.api('POST', '/check', { kind: kind === 'sub' ? 'subscription' : 'rules', url });
+      if (mySeq !== checkSeq[kind]) return;
+      verdict(kind, { cls: r.ok ? 'ok' : 'bad', text: r.message });
+    } catch (e) {
+      if (mySeq === checkSeq[kind]) verdict(kind, { cls: 'bad', text: e.message });
+    }
+  }
+
+  async function paste(kind) {
+    const input = $(kind === 'sub' ? 'sub-url' : 'rules-url');
+    try {
+      const t = (await navigator.clipboard.readText()).trim();
+      if (!t) { verdict(kind, { cls: 'bad', text: 'В буфере обмена пусто. Скопируйте ссылку и повторите.' }); return; }
+      input.value = t;
+      check(kind);
+    } catch (e) {
+      input.focus();
+      verdict(kind, { cls: 'bad', text: 'Не удалось прочитать буфер. Нажмите в поле и вставьте ссылку клавишами Ctrl+V.' });
+    }
+  }
+  $('sub-paste').addEventListener('click', () => paste('sub'));
+  $('rules-paste').addEventListener('click', () => paste('rules'));
+  $('sub-check').addEventListener('click', () => check('sub'));
+  $('rules-check').addEventListener('click', () => check('rules'));
+  for (const kind of ['sub', 'rules']) {
+    const input = $(kind === 'sub' ? 'sub-url' : 'rules-url');
+    let t;
+    input.addEventListener('input', () => { clearTimeout(t); verdict(kind, null); t = setTimeout(() => check(kind), 900); });
+    input.addEventListener('paste', () => { clearTimeout(t); setTimeout(() => check(kind), 50); });
+  }
+
+  $('save').addEventListener('click', async () => {
+    const btn = $('save');
+    btn.disabled = true;
+    try {
+      const body = {
+        subscription_url: $('sub-url').value.trim(),
+        rules_url: $('rules-url').value.trim(),
+        refresh_minutes: parseInt($('sub-int').value, 10),
+        rules_refresh_minutes: parseInt($('rules-int').value, 10),
+        preferred_server: $('server').value,
+        udp_mode: $('udp').value,
+        block_quic: $('quic').checked,
+        ipv6: $('ipv6').checked ? 'block' : 'proxy',
+      };
+      await VM.api('PUT', '/settings', body);
+      VM.toast(!(state && state.enabled) && body.subscription_url ? 'Сохранено. Теперь нажмите большую кнопку, чтобы включить.' : 'Сохранено');
+      await poll();
+      show('home');
+    } catch (e) {
+      VM.toast(e.message);
+    } finally { btn.disabled = false; }
+  });
+
+  // ---------- обновление и правила ----------
+  $('refresh').addEventListener('click', async () => {
+    const btn = $('refresh'); const out = $('refresh-result');
+    btn.disabled = true; out.hidden = false; out.textContent = 'Обновляю…';
+    try {
+      // сначала сохраняем ссылки, если их изменили
+      await VM.api('PUT', '/settings', { subscription_url: $('sub-url').value.trim(), rules_url: $('rules-url').value.trim() });
+      const r = await VM.api('POST', '/refresh');
+      const lines = [];
+      lines.push(r.sub_ok ? 'Подписка: серверов — ' + r.servers : 'Подписка не обновилась: ' + (r.sub_error || 'причина неизвестна'));
+      if (r.rules_set) lines.push(r.rules_ok ? 'Правила: ' + (r.rules_summary || 'обновлены') + (r.rules_changed ? ' (туннель перезапущен)' : ' (без изменений)') : r.rules_error);
+      out.textContent = lines.join('\n');
+      await poll();
+    } catch (e) { out.textContent = e.message; } finally { btn.disabled = false; }
+  });
+
+  function renderRulesInfo() {
+    const r = (state || {}).rules;
+    const det = $('rules-details');
+    if (!r || !r.url_set) { det.hidden = true; return; }
+    det.hidden = false;
+    let sum = 'Правила: ' + (r.summary || (r.last_error ? 'не применены' : 'ещё не загружены'));
+    $('rules-summary').textContent = sum + (r.issues && r.issues.length ? ' — показать подробности' : '');
+    const ul = $('issues'); ul.innerHTML = '';
+    const head = [];
+    if (r.last_ok && !String(r.last_ok).startsWith('0001')) head.push('Загружены: ' + VM.when(r.last_ok));
+    if (r.last_error) head.push(r.last_error);
+    (r.notes || []).forEach((n) => head.push(n));
+    head.forEach((t) => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+    (r.issues || []).forEach((i) => {
+      const li = document.createElement('li');
+      const b = document.createElement('b');
+      b.textContent = (i.source ? 'список, ' : '') + 'строка ' + i.line + ': ';
+      li.appendChild(b);
+      li.appendChild(document.createTextNode(i.text + ' — ' + i.reason + (i.kind === 'approx' ? ' (приближённо)' : '')));
+      ul.appendChild(li);
+    });
+  }
+
+  // ---------- журнал ----------
+  const dlg = $('log-dlg');
+  async function loadLog() {
+    $('log-text').textContent = 'Загрузка…';
+    try { $('log-text').textContent = (await VM.api('GET', '/log?lines=300')) || 'Журнал пока пуст.'; const p = $('log-text'); p.scrollTop = p.scrollHeight; }
+    catch (e) { $('log-text').textContent = e.message; }
+  }
+  $('open-log').addEventListener('click', () => { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); loadLog(); });
+  $('log-close').addEventListener('click', () => dlg.close());
+  $('log-refresh').addEventListener('click', loadLog);
+  $('log-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('log-text').textContent); VM.toast('Скопировано'); } catch (e) { VM.toast('Не удалось скопировать'); }
+  });
+
+  // ---------- размер текста ----------
+  function bumpText(delta) {
+    const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-scale')) || 1;
+    const next = Math.max(0.9, Math.min(1.8, Math.round((cur + delta) * 100) / 100));
+    document.documentElement.style.setProperty('--text-scale', String(next));
+    try { localStorage.setItem('vmvvpn.textScale', String(next)); } catch (e) { /* без сохранения */ }
+  }
+  $('text-bigger').addEventListener('click', () => bumpText(0.1));
+  $('text-smaller').addEventListener('click', () => bumpText(-0.1));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && view === 'settings' && !dlg.open) show('home');
+  });
+
+  // ---------- старт ----------
+  VM.loadEnv().then(async () => {
+    await poll();
+    const want = VM.q.get('view');
+    show(want === 'settings' || (state && !state.sub_url_set && !state.enabled && want !== 'home' && VM.q.get('state') == null) ? 'settings' : 'home');
+    if (VM.q.get('log') === '1') { show('settings'); $('open-log').click(); }
+    setInterval(() => { if (!document.hidden) poll(); }, 1500);
+  });
+})();

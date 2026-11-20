@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Один и тот же щит для всех состояний. Белое «гало» и тёмный контур делают значок читаемым на светлой и на тёмной панели задач. -->
+  <path d="M32 4 56 13v18c0 14-10 25-24 29C18 56 8 45 8 31V13z" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M32 4 56 13v18c0 14-10 25-24 29C18 56 8 45 8 31V13z" fill="#e5484d" stroke="#1f1f1f" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 21v16" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/><circle cx="32" cy="46" r="4" fill="#ffffff"/>
+</svg>

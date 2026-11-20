@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>VMVVPN</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><span id="logo"></span> VMVVPN</div>
+    <button class="btn quiet" id="open-settings" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.900-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 1 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.900.3l-.1.1a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.900 1.700 1.700 0 0 0-1.500-1H3a2 2 0 1 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.900l-.1-.1a2 2 0 1 1 2.800-2.800l.1.1a1.700 1.700 0 0 0 1.900.3h0a1.700 1.700 0 0 0 1-1.500V3a2 2 0 1 1 4 0v.1a1.700 1.700 0 0 0 1 1.500h0a1.700 1.700 0 0 0 1.900-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.1a1.700 1.700 0 0 0-.3 1.900v0a1.700 1.700 0 0 0 1.500 1H21a2 2 0 1 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/></svg>
+      Настройки
+    </button>
+  </header>
+
+  <!-- ===== Главный экран ===== -->
+  <main id="home" class="home">
+    <div class="power-wrap" id="power-wrap">
+      <button class="power" id="power" type="button" aria-pressed="false" aria-label="Включить защиту"></button>
+      <span class="spin" aria-hidden="true"></span>
+    </div>
+    <h1 class="status" id="status" aria-live="polite">Загрузка…</h1>
+    <p class="substatus" id="substatus"></p>
+
+    <dl class="facts">
+      <div class="card fact"><dt>Сервер</dt><dd id="f-server">—</dd></div>
+      <div class="card fact"><dt>Обновлено</dt><dd id="f-updated">—</dd></div>
+    </dl>
+    <div class="card notice warn" id="udp-warn" hidden>
+      <p>Звонки и игры (UDP) сейчас не проходят. Обычные сайты работают.</p>
+    </div>
+    <div class="card notice" id="setup-card" hidden>
+      <h2>Сначала настройте программу</h2>
+      <p>Нужна ссылка на подписку. Её выдаёт тот, кто настраивал VPN.</p>
+      <button class="btn primary" id="setup-go" type="button">Открыть настройки</button>
+    </div>
+  </main>
+
+  <!-- ===== Настройки ===== -->
+  <main id="settings" hidden>
+    <div class="page-title">
+      <button class="btn quiet" id="back" type="button" aria-label="Назад">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Назад
+      </button>
+      <h1>Настройки</h1>
+    </div>
+
+    <section class="card section" aria-labelledby="h-links">
+      <h2 id="h-links">Ссылки</h2>
+      <div class="field">
+        <label class="lbl" for="sub-url">Ссылка на подписку</label>
+        <p class="hint">Адрес со списком серверов. Скопируйте его и нажмите «Вставить».</p>
+        <input class="input" id="sub-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
+        <div class="row">
+          <button class="btn small" id="sub-paste" type="button">Вставить из буфера</button>
+          <button class="btn small quiet" id="sub-check" type="button">Проверить</button>
+        </div>
+        <p class="verdict" id="sub-verdict" aria-live="polite"></p>
+      </div>
+      <div class="field">
+        <label class="lbl" for="rules-url">Ссылка на правила (необязательно)</label>
+        <p class="hint">Конфиг Shadowrocket: какие сайты идут напрямую, а какие через VPN. Если пусто — всё через VPN.</p>
+        <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
+        <div class="row">
+          <button class="btn small" id="rules-paste" type="button">Вставить из буфера</button>
+          <button class="btn small quiet" id="rules-check" type="button">Проверить</button>
+        </div>
+        <p class="verdict" id="rules-verdict" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="card section" aria-labelledby="h-server">
+      <h2 id="h-server">Сервер</h2>
+      <div class="field">
+        <label class="lbl" for="server">Какой сервер использовать</label>
+        <select class="input" id="server"><option value="">Автоматически</option></select>
+        <p class="hint" style="margin-top:8px">При сбое программа сама перейдёт на другой сервер.</p>
+      </div>
+    </section>
+
+    <section class="card section" aria-labelledby="h-upd">
+      <h2 id="h-upd">Обновление</h2>
+      <div class="field">
+        <label class="lbl" for="sub-int">Подписку обновлять</label>
+        <select class="input" id="sub-int">
+          <option value="60">раз в час</option><option value="360">раз в 6 часов</option>
+          <option value="720">раз в 12 часов</option><option value="1440">раз в сутки</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="lbl" for="rules-int">Правила обновлять</label>
+        <select class="input" id="rules-int">
+          <option value="15">каждые 15 минут</option><option value="60">раз в час</option>
+          <option value="360">раз в 6 часов</option><option value="1440">раз в сутки</option>
+        </select>
+      </div>
+      <div class="row">
+        <button class="btn" id="refresh" type="button">Обновить сейчас</button>
+      </div>
+      <p class="result" id="refresh-result" hidden aria-live="polite"></p>
+      <details class="more" id="rules-details" hidden>
+        <summary id="rules-summary">Правила</summary>
+        <ul class="issues" id="issues"></ul>
+      </details>
+    </section>
+
+    <section class="card section" aria-labelledby="h-adv">
+      <h2 id="h-adv">Дополнительно</h2>
+      <div class="field">
+        <label class="lbl" for="udp">Звонки и игры (UDP)</label>
+        <select class="input" id="udp">
+          <option value="">Автоматически (рекомендуется)</option>
+          <option value="xudp">Всегда использовать XUDP</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="quic"> Отключить QUIC (браузер быстрее переходит на обычное соединение)</label>
+      <label class="check"><input type="checkbox" id="ipv6"> Отключить IPv6 (меньше сбоев на некоторых сетях)</label>
+      <div class="row">
+        <button class="btn" id="open-log" type="button">Открыть журнал</button>
+        <button class="btn quiet" id="text-smaller" type="button" aria-label="Уменьшить текст">А−</button>
+        <button class="btn quiet" id="text-bigger" type="button" aria-label="Увеличить текст">А+</button>
+      </div>
+    </section>
+
+    <div class="row" style="margin-top:0">
+      <button class="btn primary" id="save" type="button">Сохранить</button>
+      <button class="btn" id="cancel" type="button">Отмена</button>
+    </div>
+  </main>
+
+  <p class="footer" id="footer"></p>
+</div>
+
+<dialog id="log-dlg" aria-labelledby="log-title">
+  <div class="dlg-head"><h2 id="log-title">Журнал</h2><button class="btn quiet small" id="log-close" type="button">Закрыть</button></div>
+  <pre id="log-text" tabindex="0">Загрузка…</pre>
+  <div class="dlg-foot">
+    <button class="btn small" id="log-refresh" type="button">Обновить</button>
+    <button class="btn small" id="log-copy" type="button">Скопировать</button>
+  </div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

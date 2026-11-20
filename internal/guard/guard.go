@@ -81,6 +81,9 @@ func (g *Guard) SetResume(ch <-chan struct{}) { g.resume = ch }
 
 func (g *Guard) logf(format string, a ...any) { g.opt.Log.Printf(format, a...) }
 
+// Logf пишет в журнал службы.
+func (g *Guard) Logf(format string, a ...any) { g.logf(format, a...) }
+
 func (g *Guard) settingsPath() string { return filepath.Join(g.opt.DataDir, "settings.json") }
 
 func (g *Guard) loadSettings() settings.Settings {

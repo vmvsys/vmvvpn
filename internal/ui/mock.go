@@ -1,0 +1,129 @@
+package ui
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+
+	"vmvvpn/internal/guard"
+	"vmvvpn/internal/rules"
+	"vmvvpn/internal/settings"
+)
+
+// Mock — заглушка службы для проверки вёрстки в браузере без Windows и без VPN.
+// Сценарий выбирается параметром ?state=on|off|connecting|retry|error|unconfigured|udpfail|offline.
+type Mock struct {
+	mu       sync.Mutex
+	scenario string
+	set      settings.Settings
+	Offline  bool
+}
+
+// NewMock создаёт заглушку со сценарием «off».
+func NewMock() *Mock {
+	s := settings.Default()
+	s.SubscriptionURL = "https://panel.example.com/sub/token"
+	s.RulesURL = "https://example.com/proxy.conf"
+	m := &Mock{scenario: "off", set: s}
+	return m
+}
+
+// SetScenario переключает сценарий.
+func (m *Mock) SetScenario(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scenario = name
+	m.Offline = name == "offline"
+	if name == "unconfigured" {
+		m.set.SubscriptionURL, m.set.RulesURL = "", ""
+	} else if m.set.SubscriptionURL == "" {
+		m.set.SubscriptionURL = "https://panel.example.com/sub/token"
+		m.set.RulesURL = "https://example.com/proxy.conf"
+	}
+}
+
+// Watch подключает переключение сценария к параметру ?state= любого запроса.
+func (m *Mock) Watch(r *http.Request) {
+	if s := r.URL.Query().Get("state"); s != "" {
+		m.SetScenario(s)
+	}
+}
+
+func (m *Mock) Snapshot() guard.State {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	st := guard.State{
+		Version: "1.0.0", Enabled: false, Phase: guard.PhaseOff, SubURLSet: m.set.SubscriptionURL != "",
+		Servers: 4, Names: []string{"Нидерланды · NL-1", "Германия · DE-1", "Финляндия · FI-1", "США · US-1"},
+		LastRefresh: now.Add(-37 * time.Minute), PreferredSrv: m.set.PreferredServer, UDP: "ok",
+	}
+	st.Rules = rules.Status{
+		URLSet: m.set.RulesURL != "", Active: m.set.RulesURL != "", LastOK: now.Add(-12 * time.Minute),
+		Summary: "применено 201341, пропущено 23", Applied: 201341, Skipped: 23,
+		Issues: []rules.Issue{
+			{Kind: rules.IssueSkipped, Line: 1293, Text: `^https?://www\.google-analytics\.com - reject`, Reason: "раздел [URL Rewrite] не поддерживается"},
+			{Kind: rules.IssueSkipped, Line: 58, Text: "bypass-system = true", Reason: "системные вызовы iOS; на Windows неприменимо"},
+			{Kind: rules.IssueSkipped, Line: 85, Text: "always-real-ip = *.fbcdn.net, …", Reason: "fake-IP DNS не используется"},
+			{Kind: rules.IssueSkipped, Source: "https://raw.githubusercontent.com/…", Line: 44, Text: "USER-AGENT,TikTok*", Reason: "USER-AGENT работает только с расшифровкой HTTPS (MITM), в Xray невозможно"},
+		},
+	}
+	switch m.scenario {
+	case "on", "udpfail":
+		st.Enabled, st.Phase, st.Running, st.Healthy = true, guard.PhaseOn, true, true
+		st.Server, st.Since = "Нидерланды · NL-1", now.Add(-2*time.Hour)
+		if m.scenario == "udpfail" {
+			st.UDP = "fail"
+		}
+	case "connecting":
+		st.Enabled, st.Phase, st.Running = true, guard.PhaseConnecting, true
+		st.Server = "Нидерланды · NL-1"
+	case "retry":
+		st.Enabled, st.Phase, st.Attempts = true, guard.PhaseConnecting, 2
+		st.Server = "Германия · DE-1"
+	case "error":
+		st.Enabled, st.Phase = true, guard.PhaseError
+		st.LastError = "не найден xray.exe рядом с программой"
+	case "unconfigured":
+		st.SubURLSet, st.Servers, st.Names = false, 0, nil
+		st.Rules = rules.Status{}
+		st.LastRefresh = time.Time{}
+	}
+	return st
+}
+
+func (m *Mock) Settings() settings.Settings { m.mu.Lock(); defer m.mu.Unlock(); return m.set }
+func (m *Mock) SaveSettings(s settings.Settings) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s.Normalize()
+	m.set = s
+	return nil
+}
+func (m *Mock) SetEnabled(on bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if on {
+		m.scenario = "connecting"
+	} else {
+		m.scenario = "off"
+	}
+	return nil
+}
+func (m *Mock) RefreshNow(ctx context.Context) guard.RefreshResult {
+	return guard.RefreshResult{Servers: 4, SubOK: true, RulesSet: true, RulesOK: true, RulesSummary: "применено 201341, пропущено 23"}
+}
+func (m *Mock) LogTail(n int) []string {
+	return []string{
+		"2026/11/20 14:01:02 VMVVPN 1.0.0 запущен",
+		"2026/11/20 14:01:03 правила: загружены из кэша (применено 201341, пропущено 23)",
+		"2026/11/20 14:01:05 запущен Xray (pid 4120): Нидерланды · NL-1 — 203.0.113.10:443 [xhttp/reality] → 203.0.113.10",
+		"2026/11/20 14:01:09 туннель работает",
+		"2026/11/20 14:01:10 UDP через туннель работает (STUN: внешний адрес 203.0.113.10)",
+		"2026/11/20 14:38:00 подписка обновлена: серверов 4",
+	}
+}
+
+// IsOffline сообщает, что сценарий имитирует отсутствие службы.
+func (m *Mock) IsOffline() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.Offline }

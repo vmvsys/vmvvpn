@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>VMVVPN</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body class="popup">
+<div class="app">
+  <header class="topbar"><div class="brand"><span id="logo"></span> VMVVPN</div></header>
+  <main class="home">
+    <div class="power-wrap" id="power-wrap">
+      <button class="power" id="power" type="button" aria-pressed="false" aria-label="Включить защиту"></button>
+      <span class="spin" aria-hidden="true"></span>
+    </div>
+    <h1 class="status" id="status" aria-live="polite">Загрузка…</h1>
+    <p class="substatus" id="substatus"></p>
+    <p class="server" id="server">—</p>
+    <button class="btn wide" id="open-main" type="button">Открыть VMVVPN</button>
+  </main>
+</div>
+<script src="popup.js"></script>
+</body>
+</html>

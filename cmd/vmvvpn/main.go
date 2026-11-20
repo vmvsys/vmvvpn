@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"vmvvpn/internal/api"
 	"vmvvpn/internal/guard"
 	"vmvvpn/internal/installer"
 	"vmvvpn/internal/payload"
@@ -57,6 +58,8 @@ func main() {
 		err = cmdService()
 	case "ui":
 		err = cmdUI(args)
+	case "window":
+		err = cmdWindow(args)
 	case "run":
 		err = cmdRun()
 	case "status":
@@ -166,6 +169,11 @@ func cmdService() error {
 	return winsvc.Run(func(ctx context.Context, ev winsvc.Events) error {
 		g := newGuard(false)
 		g.SetResume(ev.Resume)
+		go func() {
+			if err := api.Serve(ctx, dataDir(), api.Handler(g, version), g.Logf); err != nil {
+				g.Logf("API управления не запустился: %v", err)
+			}
+		}()
 		g.Run(ctx)
 		return nil
 	})
@@ -174,7 +182,13 @@ func cmdService() error {
 func cmdRun() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	newGuard(true).Run(ctx)
+	g := newGuard(true)
+	go func() {
+		if err := api.Serve(ctx, dataDir(), api.Handler(g, version), g.Logf); err != nil {
+			g.Logf("API управления не запустился: %v", err)
+		}
+	}()
+	g.Run(ctx)
 	return nil
 }
 

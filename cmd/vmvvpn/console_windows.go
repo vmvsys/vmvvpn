@@ -15,7 +15,7 @@ func attachConsole() {
 		return
 	}
 	switch os.Args[1] {
-	case "service", "ui":
+	case "service", "ui", "window":
 		return
 	}
 	k32 := windows.NewLazySystemDLL("kernel32.dll")
