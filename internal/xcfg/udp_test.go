@@ -92,7 +92,9 @@ func socksUDPExchange(t *testing.T, socks string, target *net.UDPAddr, payload [
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tcp.Close()
+	// Ассоциация и сокет живут до конца подтеста: иначе ОС выдаёт следующему обмену тот же локальный порт,
+	// а Xray ещё держит сессию с этим адресом источника от закрытой ассоциации (артефакт теста, не продукта).
+	t.Cleanup(func() { tcp.Close() })
 	tcp.SetDeadline(time.Now().Add(15 * time.Second))
 	tcp.Write([]byte{5, 1, 0})
 	hello := make([]byte, 2)
@@ -112,7 +114,7 @@ func socksUDPExchange(t *testing.T, socks string, target *net.UDPAddr, payload [
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udp.Close()
+	t.Cleanup(func() { udp.Close() })
 	pkt := []byte{0, 0, 0, 1}
 	pkt = append(pkt, target.IP.To4()...)
 	pkt = binary.BigEndian.AppendUint16(pkt, uint16(target.Port))
