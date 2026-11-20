@@ -4,6 +4,7 @@ package netfetch
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -164,9 +165,16 @@ func getOnce(ctx context.Context, rawURL string, o Options, dial func(ctx contex
 	return body, nil
 }
 
-// simplify превращает ошибку сети в понятную русскую фразу.
+// simplify превращает ошибку сети в понятную русскую фразу (без технических деталей и без адреса).
 func simplify(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		err = ue.Err
+	}
 	var dns *net.DNSError
+	var cert *x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var certInvalid x509.CertificateInvalidError
 	switch {
 	case errors.As(err, &dns):
 		return "не удалось найти сайт (проверьте интернет и ссылку)"
@@ -174,12 +182,20 @@ func simplify(err error) string {
 		return "сайт не ответил вовремя"
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "сайт отказал в соединении"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET):
+		return "сайт оборвал соединение"
+	case errors.As(err, &cert), errors.As(err, &hostErr), errors.As(err, &certInvalid):
+		return "сертификат сайта не прошёл проверку"
 	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		return "сайт не ответил вовремя"
 	}
-	return err.Error()
+	msg := err.Error()
+	if len(msg) > 120 {
+		msg = msg[:120] + "…"
+	}
+	return "ошибка соединения (" + msg + ")"
 }
 
 // dialers возвращает способы соединения по порядку: прямой (мимо туннеля), затем обычный.

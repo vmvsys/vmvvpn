@@ -14,3 +14,5 @@ state.json
 *.log
 *.log.1
 .DS_Store
+# ресурсы Windows генерирует build.sh
+/cmd/vmvvpn/*.syso

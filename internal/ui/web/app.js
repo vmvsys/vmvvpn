@@ -22,8 +22,7 @@
     $('home').hidden = name !== 'home';
     $('settings').hidden = name !== 'settings';
     $('open-settings').hidden = name !== 'home';
-    if (name === 'settings') { loadSettings(); $('sub-url').focus({ preventScroll: true }); }
-    else { $('power').focus({ preventScroll: true }); }
+    if (name === 'settings') loadSettings();
     window.scrollTo(0, 0);
   }
 

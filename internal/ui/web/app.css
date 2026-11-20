@@ -156,7 +156,7 @@ label.lbl { display: block; font-weight: 600; margin-bottom: 4px; }
 select.input { appearance: auto; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.check input { width: 22px; height: 22px; accent-color: var(--accent); }
+.check input { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
 .verdict { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; min-height: 1.4em; font-size: .9375rem; }
 .verdict .mark { flex: none; width: 20px; height: 20px; margin-top: 1px; }
 .verdict.ok { color: var(--ok); }
