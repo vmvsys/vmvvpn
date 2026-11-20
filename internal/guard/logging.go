@@ -90,3 +90,9 @@ func OpenLogger(path string, tee bool) *log.Logger {
 	}
 	return log.New(redactWriter{out}, "", log.LstdFlags)
 }
+
+// Redact маскирует в тексте ссылки с путями и адреса почты (для показа журнала и диагностики).
+func Redact(s string) string {
+	s = urlRe.ReplaceAllString(s, "$1/…")
+	return emailRe.ReplaceAllString(s, "$1***@$2")
+}

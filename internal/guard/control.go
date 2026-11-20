@@ -89,9 +89,14 @@ func (g *Guard) RefreshNow(ctx context.Context) RefreshResult {
 	return res
 }
 
-// LogTail возвращает последние n строк журнала службы (там нет секретов: ссылки маскируются).
-func (g *Guard) LogTail(n int) []string {
-	path := filepath.Join(g.opt.DataDir, "logs", "vmvvpn.log")
+// LogTail возвращает последние n строк журнала: name — "vmvvpn" (служба) или "xray" (ядро).
+// Ссылки и адреса почты в тексте маскируются.
+func (g *Guard) LogTail(name string, n int) []string {
+	file := "vmvvpn.log"
+	if name == "xray" {
+		file = "xray.log"
+	}
+	path := filepath.Join(g.opt.DataDir, "logs", file)
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -101,7 +106,7 @@ func (g *Guard) LogTail(n int) []string {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
-		lines = append(lines, strings.TrimRight(sc.Text(), "\r"))
+		lines = append(lines, Redact(strings.TrimRight(sc.Text(), "\r")))
 		if len(lines) > n*2 {
 			lines = lines[len(lines)-n:]
 		}

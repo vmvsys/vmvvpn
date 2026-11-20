@@ -108,6 +108,9 @@ func RunTray(o TrayOptions) error {
 	t := &tray{o: o, self: self, client: api.Client(o.DataDir)}
 	t.srv = NewServer(ServiceTransport{RT: api.ServiceRoundTripper(o.DataDir)}, o.Version, "windows", SystemEnv)
 	t.srv.Hooks.OpenMain = t.openMain
+	t.srv.Hooks.Diagnose = func(ctx context.Context) (string, error) {
+		return SaveDiagnostics(ctx, o.Version, t.serviceCall)
+	}
 	if err := t.srv.Start(); err != nil {
 		return err
 	}
@@ -162,6 +165,25 @@ func (t *tray) onReady() {
 	if t.o.Show {
 		go func() { time.Sleep(300 * time.Millisecond); t.openMain(false) }()
 	}
+}
+
+// serviceCall — обращение к службе по каналу (для диагностики).
+func (t *tray) serviceCall(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://vmvvpn"+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var buf bytes.Buffer
+	_, err = buf.ReadFrom(resp.Body)
+	return buf.Bytes(), err
 }
 
 func (t *tray) post(path string, body any) {

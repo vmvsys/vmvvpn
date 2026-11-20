@@ -28,7 +28,7 @@ type Backend interface {
 	SaveSettings(settings.Settings) error
 	SetEnabled(on bool) error
 	RefreshNow(ctx context.Context) guard.RefreshResult
-	LogTail(n int) []string
+	LogTail(name string, n int) []string
 	ExplainTarget(ctx context.Context, input string) (rules.Explanation, error)
 }
 
@@ -185,7 +185,11 @@ func Handler(b Backend, version string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		fmt.Fprint(w, strings.Join(b.LogTail(n), "\n"))
+		name := "vmvvpn"
+		if r.URL.Query().Get("file") == "xray" {
+			name = "xray"
+		}
+		fmt.Fprint(w, strings.Join(b.LogTail(name, n), "\n"))
 	})
 	return mux
 }

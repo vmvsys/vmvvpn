@@ -116,7 +116,10 @@ func (m *Mock) SetEnabled(on bool) error {
 func (m *Mock) RefreshNow(ctx context.Context) guard.RefreshResult {
 	return guard.RefreshResult{Servers: 4, SubOK: true, RulesSet: true, RulesOK: true, RulesSummary: "применено 201341, пропущено 23"}
 }
-func (m *Mock) LogTail(n int) []string {
+func (m *Mock) LogTail(name string, n int) []string {
+	if name == "xray" {
+		return []string{"2026/11/20 14:01:05 [Warning] core: Xray 26.11.9 started", "2026/11/20 14:12:31 [Warning] app/proxyman/outbound: failed to process outbound traffic > proxy/freedom: failed to open connection to tcp:203.0.113.55:443 > dial tcp: i/o timeout"}
+	}
 	return []string{
 		"2026/11/20 14:01:02 VMVVPN 1.0.0 запущен",
 		"2026/11/20 14:01:03 правила: загружены из кэша (применено 201341, пропущено 23)",

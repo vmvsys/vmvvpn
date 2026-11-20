@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"embed"
@@ -23,6 +24,8 @@ var webFS embed.FS
 // Hooks — действия, которые страница просит выполнить у процесса со значком.
 type Hooks struct {
 	OpenMain func(showSettings bool)
+	// Diagnose собирает отчёт, сохраняет его на рабочий стол и возвращает путь к файлу.
+	Diagnose func(ctx context.Context) (string, error)
 }
 
 // Server — локальный сервер интерфейса. Слушает только 127.0.0.1.

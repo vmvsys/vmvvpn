@@ -53,6 +53,7 @@
     $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
     $('setup-card').hidden = d.phase !== 'unconfigured';
     $('footer').textContent = s.version ? 'VMVVPN ' + s.version : '';
+    $('ver').textContent = s.version ? 'версия ' + s.version : '';
     if (view === 'settings') { renderRulesInfo(); renderGeo(); }
   }
 
@@ -247,18 +248,39 @@
     });
   }
 
-  // ---------- журнал ----------
+  // ---------- журнал и диагностика ----------
   const dlg = $('log-dlg');
+  let logFile = 'vmvvpn';
   async function loadLog() {
     $('log-text').textContent = 'Загрузка…';
-    try { $('log-text').textContent = (await VM.api('GET', '/log?lines=300')) || 'Журнал пока пуст.'; const p = $('log-text'); p.scrollTop = p.scrollHeight; }
-    catch (e) { $('log-text').textContent = e.message; }
+    try {
+      const q = '/log?lines=300' + (logFile === 'xray' ? '&file=xray' : '');
+      $('log-text').textContent = (await VM.api('GET', q)) || 'Журнал пока пуст.';
+      const p = $('log-text'); p.scrollTop = p.scrollHeight;
+    } catch (e) { $('log-text').textContent = e.message; }
   }
-  $('open-log').addEventListener('click', () => { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); loadLog(); });
+  function pickTab(name) {
+    logFile = name;
+    $('tab-svc').setAttribute('aria-selected', String(name === 'vmvvpn'));
+    $('tab-xray').setAttribute('aria-selected', String(name === 'xray'));
+    loadLog();
+  }
+  $('open-log').addEventListener('click', () => { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); $('diag-msg').hidden = true; pickTab('vmvvpn'); });
+  $('tab-svc').addEventListener('click', () => pickTab('vmvvpn'));
+  $('tab-xray').addEventListener('click', () => pickTab('xray'));
   $('log-close').addEventListener('click', () => dlg.close());
   $('log-refresh').addEventListener('click', loadLog);
   $('log-copy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText($('log-text').textContent); VM.toast('Скопировано'); } catch (e) { VM.toast('Не удалось скопировать'); }
+  });
+  $('diag-save').addEventListener('click', async () => {
+    const btn = $('diag-save'); const m = $('diag-msg');
+    btn.disabled = true; m.hidden = false; m.className = 'diag-msg'; m.textContent = 'Собираю диагностику, это займёт до полминуты…';
+    try {
+      const r = await VM.api('POST', '/ui/diagnose', {}, 120000);
+      m.className = 'diag-msg ok'; m.textContent = 'Готово. Файл на рабочем столе: ' + r.path + ' — пришлите его тому, кто настраивал VPN.';
+    } catch (e) { m.className = 'diag-msg bad'; m.textContent = 'Не получилось: ' + e.message; }
+    finally { btn.disabled = false; }
   });
 
   // ---------- проверка правил ----------

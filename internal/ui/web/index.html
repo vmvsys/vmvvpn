@@ -49,7 +49,7 @@
       <button class="btn quiet" id="back" type="button" aria-label="Назад">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Назад
       </button>
-      <h1>Настройки</h1>
+      <h1>Настройки</h1><span class="ver" id="ver"></span>
     </div>
 
     <section class="card section" aria-labelledby="h-links">
@@ -63,10 +63,7 @@
         <p class="verdict" id="sub-verdict" aria-live="polite"></p>
       </div>
       <div class="field">
-        <div class="lblrow">
-          <label class="lbl" for="rules-url">Правила <small>— необязательно</small></label>
-          <button class="btn quiet tiny" id="explain-open" type="button">Проверить сайт</button>
-        </div>
+        <label class="lbl" for="rules-url">Правила <small>— необязательно</small></label>
         <div class="inline">
           <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="ссылка на конфиг Shadowrocket">
           <button class="btn" id="rules-paste" type="button">Вставить</button>
@@ -108,9 +105,8 @@
       </div>
       <div class="row">
         <button class="btn" id="refresh" type="button">Обновить сейчас</button>
+        <button class="btn" id="explain-open" type="button">Проверить сайт</button>
         <button class="btn" id="open-log" type="button">Журнал</button>
-        <button class="btn quiet" id="text-smaller" type="button" aria-label="Уменьшить текст">А−</button>
-        <button class="btn quiet" id="text-bigger" type="button" aria-label="Увеличить текст">А+</button>
       </div>
       <p class="hint" id="geo-line" style="margin:8px 0 0"></p>
       <p class="result" id="refresh-result" hidden aria-live="polite"></p>
@@ -123,6 +119,9 @@
     <div class="actions">
       <button class="btn primary" id="save" type="button">Сохранить</button>
       <button class="btn" id="cancel" type="button">Отмена</button>
+      <span class="spacer"></span>
+      <button class="btn quiet" id="text-smaller" type="button" aria-label="Уменьшить текст">А−</button>
+      <button class="btn quiet" id="text-bigger" type="button" aria-label="Увеличить текст">А+</button>
       <p class="save-msg" id="save-msg" role="status" aria-live="polite"></p>
     </div>
   </main>
@@ -132,8 +131,14 @@
 
 <dialog id="log-dlg" aria-labelledby="log-title">
   <div class="dlg-head"><h2 id="log-title">Журнал</h2><button class="btn quiet small" id="log-close" type="button">Закрыть</button></div>
+  <div class="tabs" role="tablist">
+    <button class="btn small tab" id="tab-svc" type="button" role="tab" aria-selected="true">Служба</button>
+    <button class="btn small tab" id="tab-xray" type="button" role="tab" aria-selected="false">Xray</button>
+  </div>
   <pre id="log-text" tabindex="0">Загрузка…</pre>
+  <p class="diag-msg" id="diag-msg" role="status" aria-live="polite" hidden></p>
   <div class="dlg-foot">
+    <button class="btn small primary" id="diag-save" type="button" title="Соберёт отчёт для разбора неполадок и положит файл на рабочий стол">Сохранить диагностику на рабочий стол</button>
     <button class="btn small" id="log-refresh" type="button">Обновить</button>
     <button class="btn small" id="log-copy" type="button">Скопировать</button>
   </div>
