@@ -142,6 +142,9 @@ func streamKey(p Params) string {
 	return "network"
 }
 
+// Outbound возвращает только исходящее подключение proxy (используется тестами UDP и проверками).
+func Outbound(p Params) (map[string]any, error) { return buildOutbound(p) }
+
 func buildOutbound(p Params) (map[string]any, error) {
 	s := p.Server
 	connect := p.ConnectAddr

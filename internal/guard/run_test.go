@@ -30,6 +30,7 @@ type harness struct {
 	subSrv   *httptest.Server
 	rulesSrv *httptest.Server
 	rulesTxt *string
+	resume   chan struct{}
 }
 
 func newHarness(t *testing.T) *harness {
@@ -62,10 +63,20 @@ func newHarness(t *testing.T) *harness {
 	StunServers = []string{fakeStun(t)}
 
 	g := New(Options{InstallDir: install, DataDir: data, Version: "test", Log: OpenLogger(filepath.Join(data, "logs", "vmvvpn.log"), false)})
+	resume := make(chan struct{}, 1)
+	g.SetResume(resume)
 	ctx, cancel := context.WithCancel(context.Background())
-	go g.Run(ctx)
-	t.Cleanup(cancel)
-	return &harness{g: g, cancel: cancel, startLog: startLog, subSrv: subSrv, rulesSrv: rulesSrv, rulesTxt: &rulesTxt}
+	done := make(chan struct{})
+	go func() { g.Run(ctx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Error("надзиратель не остановился за 15 с")
+		}
+	})
+	return &harness{g: g, cancel: cancel, startLog: startLog, subSrv: subSrv, rulesSrv: rulesSrv, rulesTxt: &rulesTxt, resume: resume}
 }
 
 func (h *harness) starts() int {
@@ -172,4 +183,16 @@ func TestSaveSettingsRejectsBadURLs(t *testing.T) {
 			t.Errorf("ссылка %q должна быть отклонена", u)
 		}
 	}
+}
+
+// Выход из сна: служба получает событие питания и перезапускает туннель (Wintun и сокеты после сна «протухают»).
+func TestResumeRestartsTunnel(t *testing.T) {
+	h := newHarness(t)
+	if err := h.g.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "фаза on", 20*time.Second, func() bool { return h.g.Snapshot().Phase == PhaseOn })
+	before := h.starts()
+	h.resume <- struct{}{}
+	waitFor(t, "перезапуск после выхода из сна", 30*time.Second, func() bool { return h.starts() == before+1 && h.g.Snapshot().Phase == PhaseOn })
 }

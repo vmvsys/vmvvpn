@@ -11,9 +11,12 @@ import (
 )
 
 // probeURLs — адреса проверки туннеля по TCP. Достаточно ответа от любого.
+// fallbackProbeURLs — запасные адреса: туннель считается живым, если ответил любой из них.
+var fallbackProbeURLs = []string{"http://www.gstatic.com/generate_204", "http://cp.cloudflare.com/generate_204"}
+
 func probeURLs(primary string) []string {
 	urls := []string{primary}
-	for _, u := range []string{"http://www.gstatic.com/generate_204", "http://cp.cloudflare.com/generate_204"} {
+	for _, u := range fallbackProbeURLs {
 		if u != primary {
 			urls = append(urls, u)
 		}

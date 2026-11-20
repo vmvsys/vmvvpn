@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -194,14 +195,10 @@ func cmdRun() error {
 
 func cmdStatus() error {
 	fmt.Println("Служба:", winsvc.StateText())
-	data, err := os.ReadFile(filepath.Join(dataDir(), "state.json"))
+	st, err := fetchState()
 	if err != nil {
-		fmt.Println("Состояние: файла state.json пока нет")
+		fmt.Println("Состояние: служба не отвечает (", err, ")")
 		return nil
-	}
-	var st guard.State
-	if err := json.Unmarshal(data, &st); err != nil {
-		return fmt.Errorf("state.json повреждён: %w", err)
 	}
 	yes := func(b bool) string {
 		if b {
@@ -209,25 +206,59 @@ func cmdStatus() error {
 		}
 		return "нет"
 	}
-	fmt.Println("Версия:          ", st.Version)
-	fmt.Println("Xray запущен:    ", yes(st.Running))
-	fmt.Println("Туннель отвечает:", yes(st.Healthy))
-	fmt.Println("Сервер:          ", st.Server, st.Address)
+	phase := map[string]string{"off": "выключено", "connecting": "подключается", "on": "включено", "error": "ошибка"}[st.Phase]
+	fmt.Println("Версия:           ", st.Version)
+	fmt.Println("Состояние:        ", phase)
+	fmt.Println("Xray запущен:     ", yes(st.Running))
+	fmt.Println("Туннель отвечает: ", yes(st.Healthy))
+	if st.UDP != "" {
+		fmt.Println("UDP через туннель:", map[string]string{"ok": "работает", "fail": "не проходит"}[st.UDP])
+	}
+	fmt.Println("Сервер:           ", st.Server)
 	fmt.Println("Серверов в списке:", st.Servers)
-	if !st.Since.IsZero() {
-		fmt.Println("Работает с:      ", st.Since.Local().Format("2006-01-02 15:04:05"))
+	if !st.Since.IsZero() && st.Running {
+		fmt.Println("Работает с:       ", st.Since.Local().Format("2006-01-02 15:04:05"))
 	}
 	if !st.LastRefresh.IsZero() {
 		fmt.Println("Подписка обновлена:", st.LastRefresh.Local().Format("2006-01-02 15:04:05"))
 	}
+	if st.SubError != "" {
+		fmt.Println("Подписка:         ", st.SubError)
+	}
+	if st.Rules.URLSet {
+		fmt.Println("Правила:          ", st.Rules.Summary)
+		if st.Rules.LastError != "" {
+			fmt.Println("  замечание:      ", st.Rules.LastError)
+		}
+	}
 	if st.LastError != "" {
-		fmt.Println("Последняя ошибка:", st.LastError)
+		fmt.Println("Последняя ошибка: ", st.LastError)
 	}
-	if time.Since(st.Updated) > 2*time.Minute {
-		fmt.Println("(данные устарели — служба, вероятно, не работает)")
-	}
-	fmt.Println("Журналы:         ", filepath.Join(dataDir(), "logs"))
+	fmt.Println("Журналы:          ", filepath.Join(dataDir(), "logs"))
 	return nil
+}
+
+// fetchState спрашивает состояние у службы через её канал; если нельзя (нет прав или службы), читает state.json.
+func fetchState() (guard.State, error) {
+	var st guard.State
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://vmvvpn/state", nil)
+	resp, err := api.Client(dataDir()).Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		if err = json.NewDecoder(resp.Body).Decode(&st); err == nil {
+			return st, nil
+		}
+	}
+	data, rerr := os.ReadFile(filepath.Join(dataDir(), "state.json"))
+	if rerr != nil {
+		return st, err
+	}
+	if jerr := json.Unmarshal(data, &st); jerr != nil {
+		return st, jerr
+	}
+	return st, nil
 }
 
 func cmdCheck() error {

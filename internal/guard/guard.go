@@ -25,6 +25,15 @@ import (
 	"vmvvpn/internal/xcfg"
 )
 
+// Тайминги надзирателя. В бою — значения по умолчанию; тесты ускоряют их.
+var (
+	backoffUnit  = time.Second      // единица ожидания между попытками (3 с, 4 с, 30 с … умножаются на неё)
+	startupGrace = 30 * time.Second // сколько даём туннелю на подъём, не считая неудачи проверок
+	fastProbe    = 3 * time.Second  // проверка, пока туннель поднимается
+	retryProbe   = 5 * time.Second  // проверка после первой неудачи
+	slowProbe    = 20 * time.Second // проверка здорового туннеля
+)
+
 // Options — параметры надзирателя.
 type Options struct {
 	InstallDir string // здесь лежат xray.exe, wintun.dll, geoip.dat, geosite.dat
@@ -48,10 +57,12 @@ type Guard struct {
 	geoOnce sync.Once
 	geo     map[string]bool
 
+	lat         latencyCache
 	idx         int // смещение выбранного сервера (для ротации)
 	probeStreak int
 	failStreak  int // подряд неудачных сессий (для статуса «пробую другой сервер»)
 
+	bg      sync.WaitGroup  // фоновые горутины: Run дожидается их при остановке
 	resume  <-chan struct{} // выход из сна от менеджера служб (Windows)
 	wake    chan struct{}   // настройки изменены
 	restart chan struct{}   // правила/подписка изменились: перезапустить сессию
@@ -102,6 +113,15 @@ func xrayName() string {
 		return "xray.exe"
 	}
 	return "xray"
+}
+
+// spawn запускает фоновую задачу, которую Run дождётся при остановке.
+func (g *Guard) spawn(f func()) {
+	g.bg.Add(1)
+	go func() {
+		defer g.bg.Done()
+		f()
+	}()
 }
 
 func signal(ch chan struct{}) {
@@ -185,7 +205,8 @@ func (g *Guard) Run(ctx context.Context) {
 	g.rules.LoadCached(ctx, s.RulesURL)
 	g.loadServers(ctx, s, fetchCacheOnly)
 
-	go g.refreshLoop(ctx)
+	defer g.bg.Wait()
+	g.spawn(func() { g.refreshLoop(ctx) })
 	fast := 0
 	first := true
 	for ctx.Err() == nil {
@@ -220,12 +241,15 @@ func (g *Guard) Run(ctx context.Context) {
 			}
 			g.fail(msg)
 			g.update(func(st *State) { st.Phase = PhaseError })
-			if !g.waitEvent(ctx, 30*time.Second) {
+			if !g.waitEvent(ctx, 30*backoffUnit) {
 				return
 			}
 			continue
 		}
 
+		if strings.TrimSpace(s.PreferredServer) == "" {
+			servers = g.autoOrder(ctx, servers) // «Автоматически»: ближайший живой сервер первым
+		}
 		srv := Pick(servers, s.PreferredServer, g.idx)
 		g.update(func(st *State) { st.Phase = PhaseConnecting })
 		res := g.session(ctx, s, srv)
@@ -249,13 +273,13 @@ func (g *Guard) Run(ctx context.Context) {
 			}
 			fast = 0
 			g.setAttempts()
-			g.waitEvent(ctx, 3*time.Second)
+			g.waitEvent(ctx, 3*backoffUnit)
 		case endRefresh, endResume, endNetwork:
 			if res.healthy {
 				g.probeStreak, g.failStreak = 0, 0
 			}
 			fast = 0
-			g.waitEvent(ctx, 4*time.Second)
+			g.waitEvent(ctx, 4*backoffUnit)
 		default: // endExit, endConfig
 			g.failStreak++
 			if res.lived < 30*time.Second {
@@ -269,9 +293,9 @@ func (g *Guard) Run(ctx context.Context) {
 				g.logf("три быстрых сбоя подряд — переключаюсь на следующий сервер")
 			}
 			g.setAttempts()
-			wait := time.Duration(min(fast*5+3, 60)) * time.Second
+			wait := time.Duration(min(fast*5+3, 60)) * backoffUnit
 			if res.reason == endConfig {
-				wait = 30 * time.Second
+				wait = 30 * backoffUnit
 			}
 			g.waitEvent(ctx, wait)
 		}
@@ -531,9 +555,9 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 	}
 
 	// Пока туннель не поднялся, проверяем часто, чтобы быстро показать «включено».
-	const fastEvery, slowEvery = 3 * time.Second, 20 * time.Second
-	graceUntil := time.Now().Add(30 * time.Second)
-	probeT := time.NewTicker(fastEvery)
+	slowEvery := slowProbe
+	graceUntil := time.Now().Add(startupGrace)
+	probeT := time.NewTicker(fastProbe)
 	defer probeT.Stop()
 	netT := time.NewTicker(5 * time.Second)
 	defer netT.Stop()
@@ -551,10 +575,10 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 			return
 		}
 		probing = true
-		go func() { probeDone <- probeAny(ctx, s.ProbeURL) }()
+		g.spawn(func() { probeDone <- probeAny(ctx, s.ProbeURL) })
 	}
 	checkUDP := func() {
-		go func() {
+		g.spawn(func() {
 			uctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cancel()
 			ip, ok := udpCheck(uctx)
@@ -571,7 +595,7 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 					g.logf("предупреждение: UDP через туннель не прошёл (STUN недоступен)")
 				}
 			}
-		}()
+		})
 	}
 
 	for {
@@ -606,6 +630,9 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 			}
 			if len(servers) == 0 {
 				continue
+			}
+			if strings.TrimSpace(s2.PreferredServer) == "" {
+				servers = g.autoOrder(ctx, servers)
 			}
 			want := Pick(servers, s2.PreferredServer, g.idx)
 			if want.Key() != srv.Key() || g.configKey(s2, want) != g.configKey(s, srv) {
@@ -655,7 +682,7 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 			}
 			g.logf("проверка туннеля не прошла (%d из %d)", fails, limit)
 			g.update(func(st *State) { st.Healthy, st.Phase = false, PhaseConnecting })
-			probeT.Reset(5 * time.Second)
+			probeT.Reset(retryProbe)
 			if fails >= limit {
 				stop()
 				return finish(endProbe)
