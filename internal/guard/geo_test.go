@@ -174,3 +174,36 @@ func TestTrafficLoopCountsAndSpeed(t *testing.T) {
 		t.Fatalf("после сброса счётчиков адаптера итог не должен взлетать: %d", g.totRx)
 	}
 }
+
+// Результат проверки конфига Xray переживает перезапуск службы (после перезагрузки ждать 5–30 с не нужно),
+// но теряется, если сменился xray или базы geo.
+func TestTestedConfigsPersistAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	inst := t.TempDir()
+	if err := os.WriteFile(filepath.Join(inst, xrayName()), []byte("xray v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := New(Options{DataDir: dir, InstallDir: inst, Version: "t"})
+	if g.configTested("abc") {
+		t.Fatal("в начале ничего не проверено")
+	}
+	g.markTested("abc")
+	if !g.configTested("abc") {
+		t.Fatal("проверенный конфиг должен запоминаться")
+	}
+	// «перезагрузка»: новая служба поднимает список с диска
+	g2 := New(Options{DataDir: dir, InstallDir: inst, Version: "t"})
+	if !g2.configTested("abc") {
+		t.Fatal("результат проверки должен переживать перезапуск")
+	}
+	if g2.configTested("other") {
+		t.Fatal("другой конфиг не проверялся")
+	}
+	// обновили xray — проверки недействительны
+	if err := os.WriteFile(filepath.Join(inst, xrayName()), []byte("xray v2 — другой размер"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if g2.configTested("abc") {
+		t.Fatal("после смены xray конфиг нужно проверить заново")
+	}
+}

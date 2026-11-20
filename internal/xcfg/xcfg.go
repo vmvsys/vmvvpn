@@ -385,6 +385,9 @@ func orDefault(v, d string) string {
 // IsIP сообщает, является ли строка IP-адресом.
 func IsIP(s string) bool { return net.ParseIP(strings.Trim(s, "[]")) != nil }
 
+// DirectDNSTag — метка DNS-серверов провайдера в конфиге Xray (по ней запросы к ним направляются напрямую).
+const DirectDNSTag = "dns-direct"
+
 // withDirectDNS добавляет DNS провайдера для доменов правил DIRECT (dns-direct-system): отдельный сервер с
 // перечнем этих доменов стоит перед остальными, а запросы к нему идут напрямую, мимо VPN. Остальные домены
 // по-прежнему разрешаются через VPN. Возвращает ok=false, если делать нечего.
@@ -397,7 +400,6 @@ func withDirectDNS(p Params) (dns map[string]any, ruleList []any, ok bool) {
 		return nil, nil, false
 	}
 	var entries []any
-	var ips []string
 	for _, s := range p.DirectDNS {
 		host, port := s, 0
 		if h, ps, err := net.SplitHostPort(s); err == nil {
@@ -409,12 +411,13 @@ func withDirectDNS(p Params) (dns map[string]any, ruleList []any, ok bool) {
 		if err != nil || !a.Is4() {
 			continue
 		}
-		e := map[string]any{"address": host, "domains": p.Rules.DirectDomains, "skipFallback": true}
+		// метка сервера делает его запросы отличимыми для маршрутизации: правило ниже действует именно на них,
+		// а не на адрес (публичный DNS на адаптере может совпасть с резервным DNS, который обязан идти через VPN)
+		e := map[string]any{"address": host, "domains": p.Rules.DirectDomains, "skipFallback": true, "tag": DirectDNSTag}
 		if port != 0 && port != 53 {
 			e["port"] = port
 		}
 		entries = append(entries, e)
-		ips = append(ips, host)
 		if len(entries) == 2 { // два сервера достаточно
 			break
 		}
@@ -426,7 +429,7 @@ func withDirectDNS(p Params) (dns map[string]any, ruleList []any, ok bool) {
 	dns["servers"] = append(entries, old...)
 
 	// запросы DNS-модуля к серверу провайдера идут напрямую; остальные запросы модуля — через VPN (правило ниже)
-	direct := map[string]any{"type": "field", "inboundTag": []string{rules.TagDNSInternal}, "ip": ips, "outboundTag": "direct"}
+	direct := map[string]any{"type": "field", "inboundTag": []string{DirectDNSTag}, "outboundTag": "direct"}
 	src := routingRules(p)
 	inserted := false
 	for _, r := range src {

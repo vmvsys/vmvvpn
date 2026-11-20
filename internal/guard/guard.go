@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -94,6 +95,7 @@ func New(o Options) *Guard {
 	g.cur.Store(settings.Default())
 	g.curK.Store("")
 	g.routes = NewRouteJournal(routeJournalPath(o.DataDir))
+	g.loadTested()
 	g.rules = rules.NewManager(filepath.Join(o.DataDir, "rules"), g.rulesOptions, g.logf)
 	g.rules.SetValidator(g.validateRules)
 	return g
@@ -288,7 +290,7 @@ func (g *Guard) Run(ctx context.Context) {
 			g.logf("служба остановлена")
 			return
 		case endDisable:
-			g.logf("VPN выключен пользователем")
+			g.logf("туннель остановлен (VPN выключен)")
 			g.failStreak = 0
 			continue
 		case endProbe:
@@ -687,16 +689,20 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 		g.spawn(func() {
 			uctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cancel()
-			ip, ok := udpCheck(uctx)
+			stunIP, ok := udpCheck(uctx)
 			state := "fail"
 			if ok {
 				state = "ok"
 			}
+			// Внешний адрес определяем по HTTPS (TCP, как у приложений): STUN-сервер может идти напрямую по правилам
+			// пользователя и тогда показал бы настоящий IP, а не адрес VPN-сервера.
+			ip, _ := exitIPHTTP(ctx)
+			viaHTTP := ip != nil
+			if ip == nil {
+				ip = stunIP
+			}
 			prev := g.Snapshot().UDP
 			prevIP := g.Snapshot().ExitIP
-			if !ok { // UDP не прошёл — внешний адрес узнаём по HTTPS
-				ip, _ = exitIPHTTP(ctx)
-			}
 			g.update(func(st *State) {
 				st.UDP = state
 				if ip != nil {
@@ -705,11 +711,15 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 			})
 			switch {
 			case prev != state && ok:
-				g.logf("UDP через туннель работает (STUN: внешний адрес %s)", ip)
+				extra := ""
+				if viaHTTP && stunIP != nil && !stunIP.Equal(ip) {
+					extra = "; этот STUN-сервер идёт по правилам напрямую"
+				}
+				g.logf("UDP через туннель работает (STUN: внешний адрес %s%s)", stunIP, extra)
 			case prev != state:
 				g.logf("предупреждение: UDP через туннель не прошёл (STUN недоступен)")
 			}
-			if ip != nil && ip.String() != prevIP && !(ok && prev != state) {
+			if ip != nil && ip.String() != prevIP {
 				g.logf("внешний IP через туннель: %s", ip)
 			}
 		})
@@ -900,27 +910,66 @@ func (g *Guard) reloadGeo() {
 	g.geoMu.Lock()
 	g.geo = nil
 	g.geoMu.Unlock()
+	// отпечаток баз входит в ключ проверенных конфигов, поэтому после обновления баз конфиги проверяются заново сами
+}
+
+// testStamp — отпечаток окружения проверки: размер и время файла xray и баз geo. Если Xray или базы сменились,
+// сохранённые результаты проверок недействительны.
+func (g *Guard) testStamp() string {
+	var parts []string
+	for _, p := range []string{filepath.Join(g.opt.InstallDir, xrayName()), filepath.Join(g.assetDir(), "geoip.dat"), filepath.Join(g.assetDir(), "geosite.dat")} {
+		if fi, err := os.Stat(p); err == nil {
+			parts = append(parts, fmt.Sprintf("%d@%d", fi.Size(), fi.ModTime().Unix()))
+		} else {
+			parts = append(parts, "-")
+		}
+	}
+	return strings.Join(parts, "|")
+}
+
+func (g *Guard) testedPath() string { return filepath.Join(g.opt.DataDir, "tested.json") }
+
+// loadTested поднимает с диска список проверенных конфигов (переживает перезагрузку: после неё проверка
+// большого конфига, занимающая 5–30 секунд, не повторяется).
+func (g *Guard) loadTested() {
+	b, err := os.ReadFile(g.testedPath())
+	if err != nil {
+		return
+	}
+	var list []string
+	if json.Unmarshal(b, &list) != nil {
+		return
+	}
 	g.testedMu.Lock()
-	g.tested = nil // новые базы — конфиги нужно проверить заново
-	g.testedMu.Unlock()
+	defer g.testedMu.Unlock()
+	g.tested = map[string]bool{}
+	for _, k := range list {
+		g.tested[k] = true
+	}
 }
 
 func (g *Guard) configTested(key string) bool {
+	k := key + "|" + g.testStamp()
 	g.testedMu.Lock()
 	defer g.testedMu.Unlock()
-	return g.tested[key]
+	return g.tested[k]
 }
 
 func (g *Guard) markTested(key string) {
+	k := key + "|" + g.testStamp()
 	g.testedMu.Lock()
-	defer g.testedMu.Unlock()
-	if g.tested == nil {
+	if g.tested == nil || len(g.tested) > 32 {
 		g.tested = map[string]bool{}
 	}
-	if len(g.tested) > 32 {
-		g.tested = map[string]bool{}
+	g.tested[k] = true
+	list := make([]string, 0, len(g.tested))
+	for key := range g.tested {
+		list = append(list, key)
 	}
-	g.tested[key] = true
+	g.testedMu.Unlock()
+	if b, err := json.Marshal(list); err == nil {
+		_ = settings.WriteFileAtomic(g.testedPath(), b, 0o600)
+	}
 }
 
 // pingLoop раз в 10 секунд измеряет пинг до VPN-сервера, пока жива сессия.

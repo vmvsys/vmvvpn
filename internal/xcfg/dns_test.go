@@ -297,3 +297,49 @@ func TestDirectDNSConfigPassesXrayTest(t *testing.T) {
 		}
 	}
 }
+
+// Публичный DNS на адаптере (8.8.8.8) может совпасть с резервным DNS для сайтов через VPN. Маршрутизация должна идти по
+// метке сервера, а не по адресу, иначе DNS-запросы для сайтов через VPN уйдут напрямую.
+func TestDirectDNSRoutesByTagNotByIP(t *testing.T) {
+	testx.Xray(t)
+	text := "[General]\ndns-direct-system = true\n[Rule]\nDOMAIN-SUFFIX,bank.example,DIRECT\nFINAL,PROXY\n"
+	comp, err := rules.Build(context.Background(), text, nil, rules.Options{IPv6Block: true, FallbackDNS: []string{"1.1.1.1", "8.8.8.8"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := mustServer(t, "vless://"+id+"@host.example:443?type=xhttp&security=tls&sni=host.example&path=%2Fx&mode=auto#f")
+	data, err := Build(Params{Server: srv, Rules: comp, TunDNS: []string{"1.1.1.1"}, LogLevel: "warning", DirectDNS: []string{"8.8.8.8", "1.1.1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	json.Unmarshal(data, &cfg)
+	var tagged, byIP int
+	for _, r := range cfg["routing"].(map[string]any)["rules"].([]any) {
+		m := r.(map[string]any)
+		tags, _ := m["inboundTag"].([]any)
+		for _, tg := range tags {
+			if tg == DirectDNSTag {
+				tagged++
+				if _, has := m["ip"]; has || m["outboundTag"] != "direct" {
+					t.Errorf("правило для DNS провайдера: %v", m)
+				}
+			}
+		}
+		if ips, ok := m["ip"].([]any); ok && len(tags) == 1 && tags[0] == rules.TagDNSInternal {
+			byIP++
+			t.Errorf("запросы DNS-модуля не должны направляться по IP: %v", ips)
+		}
+	}
+	if tagged != 1 || byIP != 0 {
+		t.Fatalf("правил по метке %d (ожидалось 1), по IP %d", tagged, byIP)
+	}
+	servers := cfg["dns"].(map[string]any)["servers"].([]any)
+	first := servers[0].(map[string]any)
+	if first["tag"] != DirectDNSTag || first["skipFallback"] != true {
+		t.Fatalf("первый DNS-сервер: %v", first)
+	}
+	if out, err := testx.CheckConfig(t, data); err != nil || !strings.Contains(out, "Configuration OK") {
+		t.Fatalf("xray отклонил конфиг: %v\n%s", err, out)
+	}
+}
