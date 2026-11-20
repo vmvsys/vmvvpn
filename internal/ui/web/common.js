@@ -10,13 +10,14 @@
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const set = () => document.documentElement.setAttribute('data-theme', forced || (mq.matches ? 'dark' : 'light'));
     set();
-    if (!forced && mq.addEventListener) mq.addEventListener('change', set); // переключение «на лету»
+    if (!forced && mq.addEventListener) mq.addEventListener('change', set); // переключение «на лету» (в браузере и в макете)
   }
   applyTheme();
-  if (q.get('mica') === '1') document.documentElement.classList.add('mica');
 
-  async function api(method, path, body) {
-    const opt = { method, credentials: 'same-origin', headers: {} };
+  async function api(method, path, body, timeoutMs) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs || 15000);
+    const opt = { method, credentials: 'same-origin', headers: {}, signal: ctl.signal };
     if (method !== 'GET') {
       opt.headers['X-VMVPN'] = '1';
       opt.headers['Content-Type'] = 'application/json';
@@ -26,10 +27,12 @@
     try {
       res = await fetch('/api' + path, opt);
     } catch (e) {
-      const err = new Error('Служба VMVVPN не отвечает');
+      clearTimeout(timer);
+      const err = new Error(e && e.name === 'AbortError' ? 'Служба VMVVPN долго не отвечает' : 'Служба VMVVPN не отвечает');
       err.offline = true;
       throw err;
     }
+    clearTimeout(timer);
     const ct = res.headers.get('content-type') || '';
     const data = ct.includes('json') ? await res.json() : await res.text();
     if (!res.ok) {
@@ -46,6 +49,8 @@
     try {
       const env = await api('GET', '/ui/env');
       const root = document.documentElement;
+      // тема берётся из того же значения реестра, что и цвет рамки окна, — они всегда совпадают
+      if (!q.get('theme') && typeof env.systemDark === 'boolean') root.setAttribute('data-theme', env.systemDark ? 'dark' : 'light');
       if (env.accent) {
         root.style.setProperty('--accent', env.accent);
         root.style.setProperty('--focus', env.accent);
@@ -114,6 +119,20 @@
     t.textContent = text; t.hidden = false;
     clearTimeout(toast._t);
     toast._t = setTimeout(() => { t.hidden = true; }, 3200);
+  }
+
+  // Тема Windows на лету: раз в 3 секунды спрашиваем у процесса значок и перекрашиваем страницу.
+  if (!q.get('theme')) {
+    setInterval(async () => {
+      try {
+        const env = await api('GET', '/ui/env');
+        if (typeof env.systemDark === 'boolean') {
+          const want = env.systemDark ? 'dark' : 'light';
+          const root = document.documentElement;
+          if (root.getAttribute('data-theme') !== want) { root.setAttribute('data-theme', want); loadEnv(); }
+        }
+      } catch (e) { /* без связи тема остаётся прежней */ }
+    }, 3000);
   }
 
   window.VM = { q, api, loadEnv, when, describe, POWER_SVG, LOGO_SVG, toast };

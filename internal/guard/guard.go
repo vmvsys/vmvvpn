@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"vmvvpn/internal/geo"
 	"vmvvpn/internal/netfetch"
 	"vmvvpn/internal/rules"
 	"vmvvpn/internal/settings"
@@ -32,6 +33,8 @@ var (
 	fastProbe    = 3 * time.Second  // проверка, пока туннель поднимается
 	retryProbe   = 5 * time.Second  // проверка после первой неудачи
 	slowProbe    = 20 * time.Second // проверка здорового туннеля
+
+	geoStartDelay = 90 * time.Second // первая проверка баз geo после старта службы
 )
 
 // Options — параметры надзирателя.
@@ -54,8 +57,8 @@ type Guard struct {
 	rules *rules.Manager
 	ref   refresher
 
-	geoOnce sync.Once
-	geo     map[string]bool
+	geoMu sync.Mutex
+	geo   map[string]bool // коды стран из geoip.dat (nil — ещё не загружены)
 
 	lat         latencyCache
 	idx         int // смещение выбранного сервера (для ротации)
@@ -137,14 +140,16 @@ func (g *Guard) requestRestart() { signal(g.restart) }
 
 func (g *Guard) rulesOptions() rules.Options {
 	s := g.cur.Load().(settings.Settings)
-	g.geoOnce.Do(func() {
-		if codes, err := rules.LoadGeoIPCodes(filepath.Join(g.opt.InstallDir, "geoip.dat")); err == nil {
+	g.geoMu.Lock()
+	if g.geo == nil {
+		if codes, err := rules.LoadGeoIPCodes(filepath.Join(g.assetDir(), "geoip.dat")); err == nil {
 			g.geo = codes
 		}
-	})
+	}
+	codes := g.geo
+	g.geoMu.Unlock()
 	opt := rules.Options{IPv6Block: s.IPv6 == "block", BlockQUIC: s.BlockQUIC, FallbackDNS: s.TunDNS}
-	if g.geo != nil {
-		codes := g.geo
+	if codes != nil {
 		opt.GeoIPKnown = func(c string) bool { return codes[c] }
 	}
 	return opt
@@ -207,6 +212,7 @@ func (g *Guard) Run(ctx context.Context) {
 
 	defer g.bg.Wait()
 	g.spawn(func() { g.refreshLoop(ctx) })
+	g.spawn(func() { g.geoLoop(ctx) })
 	fast := 0
 	first := true
 	for ctx.Err() == nil {
@@ -380,7 +386,7 @@ func Pick(servers []sub.Server, preferred string, idx int) sub.Server {
 
 func (g *Guard) prepCmd(cmd *exec.Cmd) {
 	cmd.Dir = g.opt.InstallDir
-	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+g.opt.InstallDir)
+	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+g.assetDir())
 	hideWindow(cmd)
 }
 
@@ -396,6 +402,18 @@ func (g *Guard) testConfig(ctx context.Context, path string) (string, error) {
 // prepareConfig собирает конфиг и проверяет его самим Xray (xray run -test).
 // Если проверка не проходит из-за geoip.dat, повторяет без правила geoip:ru.
 func (g *Guard) prepareConfig(ctx context.Context, s settings.Settings, srv sub.Server, connect string, r *rules.Compiled) (string, string, error) {
+	path, key, err := g.prepareConfigOnce(ctx, s, srv, connect, r)
+	if err != nil && g.assetDir() != g.opt.InstallDir {
+		// Xray не принял обновлённые geoip/geosite: возвращаемся к файлам из установщика
+		g.logf("Xray не принял обновлённые базы geo (%v) — откат на встроенные", err)
+		_ = geo.Reset(g.opt.DataDir)
+		g.reloadGeo()
+		return g.prepareConfigOnce(ctx, s, srv, connect, r)
+	}
+	return path, key, err
+}
+
+func (g *Guard) prepareConfigOnce(ctx context.Context, s settings.Settings, srv sub.Server, connect string, r *rules.Compiled) (string, string, error) {
 	path := filepath.Join(g.opt.DataDir, "xray.json")
 	variants := []bool{false}
 	if s.BypassRU && r == nil {
@@ -772,4 +790,15 @@ func openAppend(path string, max int64) *os.File {
 		return nil
 	}
 	return f
+}
+
+// ---------- базы geoip/geosite ----------
+
+// assetDir — каталог баз для Xray: обновлённые (если целы) или встроенные в установщик.
+func (g *Guard) assetDir() string { return geo.AssetDir(g.opt.DataDir, g.opt.InstallDir) }
+
+func (g *Guard) reloadGeo() {
+	g.geoMu.Lock()
+	g.geo = nil
+	g.geoMu.Unlock()
 }

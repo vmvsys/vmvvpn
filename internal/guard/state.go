@@ -41,6 +41,9 @@ type State struct {
 	Updated      time.Time    `json:"updated"`
 	Rules        rules.Status `json:"rules"`
 	PreferredSrv string       `json:"preferred_server"`
+	GeoUpdated   time.Time    `json:"geo_updated"` // когда базы geoip/geosite менялись в последний раз
+	GeoChecked   time.Time    `json:"geo_checked"`
+	GeoError     string       `json:"geo_error,omitempty"`
 }
 
 func (g *Guard) update(f func(st *State)) {

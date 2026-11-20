@@ -14,15 +14,17 @@
   let offline = false;
   let view = 'home';
   let loaded = null; // настройки, загруженные с сервера
+  let dirty = false; // пользователь уже что-то изменил: загрузка не должна затирать ввод
   const verdicts = { sub: null, rules: null };
 
   // ---------- вид ----------
   function show(name) {
     view = name;
+    document.body.classList.toggle('settings-view', name === 'settings');
     $('home').hidden = name !== 'home';
     $('settings').hidden = name !== 'settings';
     $('open-settings').hidden = name !== 'home';
-    if (name === 'settings') loadSettings();
+    if (name === 'settings') { dirty = false; setSaveMsg('', ''); loadSettings(); }
     window.scrollTo(0, 0);
   }
 
@@ -42,7 +44,15 @@
     $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
     $('setup-card').hidden = d.phase !== 'unconfigured';
     $('footer').textContent = s.version ? 'VMVVPN ' + s.version : '';
-    if (view === 'settings') renderRulesInfo();
+    if (view === 'settings') { renderRulesInfo(); renderGeo(); }
+  }
+
+  function renderGeo() {
+    const s = state || {};
+    const upd = s.geo_updated && !String(s.geo_updated).startsWith('0001');
+    let t = 'Базы geoip/geosite: ' + (upd ? 'обновлены ' + VM.when(s.geo_updated) : 'встроенные, обновятся сами');
+    if (s.geo_error) t += ' (последняя проверка не удалась)';
+    $('geo-line').textContent = t + '.';
   }
 
   async function poll() {
@@ -85,6 +95,7 @@
   async function loadSettings() {
     try {
       loaded = await VM.api('GET', '/settings');
+      if (dirty) return;
       $('sub-url').value = loaded.subscription_url || '';
       $('rules-url').value = loaded.rules_url || '';
       setSelect($('sub-int'), loaded.refresh_minutes);
@@ -136,8 +147,10 @@
   }
   $('sub-paste').addEventListener('click', () => paste('sub'));
   $('rules-paste').addEventListener('click', () => paste('rules'));
-  $('sub-check').addEventListener('click', () => check('sub'));
-  $('rules-check').addEventListener('click', () => check('rules'));
+  ['sub-url', 'rules-url', 'sub-int', 'rules-int', 'server', 'udp', 'quic', 'ipv6'].forEach((id) => {
+    $(id).addEventListener('input', () => { dirty = true; });
+    $(id).addEventListener('change', () => { dirty = true; });
+  });
   for (const kind of ['sub', 'rules']) {
     const input = $(kind === 'sub' ? 'sub-url' : 'rules-url');
     let t;
@@ -145,26 +158,41 @@
     input.addEventListener('paste', () => { clearTimeout(t); setTimeout(() => check(kind), 50); });
   }
 
+  function setSaveMsg(cls, text) {
+    const el = $('save-msg');
+    el.className = 'save-msg' + (cls ? ' ' + cls : '');
+    el.textContent = text;
+  }
+
   $('save').addEventListener('click', async () => {
     const btn = $('save');
     btn.disabled = true;
+    setSaveMsg('', 'Сохраняю…');
     try {
       const body = {
         subscription_url: $('sub-url').value.trim(),
         rules_url: $('rules-url').value.trim(),
-        refresh_minutes: parseInt($('sub-int').value, 10),
-        rules_refresh_minutes: parseInt($('rules-int').value, 10),
+        refresh_minutes: parseInt($('sub-int').value, 10) || 360,
+        rules_refresh_minutes: parseInt($('rules-int').value, 10) || 60,
         preferred_server: $('server').value,
         udp_mode: $('udp').value,
         block_quic: $('quic').checked,
         ipv6: $('ipv6').checked ? 'block' : 'proxy',
       };
-      await VM.api('PUT', '/settings', body);
-      VM.toast(!(state && state.enabled) && body.subscription_url ? 'Сохранено. Теперь нажмите большую кнопку, чтобы включить.' : 'Сохранено');
+      await VM.api('PUT', '/settings', body, 20000);
+      // проверяем, что служба действительно запомнила ссылки
+      const back = await VM.api('GET', '/settings', null, 10000);
+      if ((back.subscription_url || '') !== body.subscription_url || (back.rules_url || '') !== body.rules_url) {
+        throw new Error('Служба не запомнила настройки. Откройте «Журнал» и пришлите его тому, кто настраивал VPN.');
+      }
+      dirty = false;
       await poll();
+      VM.toast(body.subscription_url ? 'Сохранено. Теперь нажмите большую кнопку, чтобы включить.' : 'Сохранено');
+      // серверы и правила подтягиваются сразу, без ожидания таймера
+      if (body.subscription_url || body.rules_url) VM.api('POST', '/refresh', {}, 240000).then(poll, () => {});
       show('home');
     } catch (e) {
-      VM.toast(e.message);
+      setSaveMsg('bad', 'Не сохранено: ' + e.message);
     } finally { btn.disabled = false; }
   });
 
@@ -174,10 +202,11 @@
     btn.disabled = true; out.hidden = false; out.textContent = 'Обновляю…';
     try {
       // сначала сохраняем ссылки, если их изменили
-      await VM.api('PUT', '/settings', { subscription_url: $('sub-url').value.trim(), rules_url: $('rules-url').value.trim() });
-      const r = await VM.api('POST', '/refresh');
+      await VM.api('PUT', '/settings', { subscription_url: $('sub-url').value.trim(), rules_url: $('rules-url').value.trim() }, 20000);
+      const r = await VM.api('POST', '/refresh', {}, 240000);
       const lines = [];
       lines.push(r.sub_ok ? 'Подписка: серверов — ' + r.servers : 'Подписка не обновилась: ' + (r.sub_error || 'причина неизвестна'));
+      lines.push(r.geo_ok ? (r.geo_changed ? 'Базы geoip/geosite обновлены (туннель перезапущен)' : 'Базы geoip/geosite: уже свежие') : 'Базы geoip/geosite не обновились: ' + (r.geo_error || 'причина неизвестна'));
       if (r.rules_set) lines.push(r.rules_ok ? 'Правила: ' + (r.rules_summary || 'обновлены') + (r.rules_changed ? ' (туннель перезапущен)' : ' (без изменений)') : r.rules_error);
       out.textContent = lines.join('\n');
       await poll();

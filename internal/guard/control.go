@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,8 +30,16 @@ func (g *Guard) SaveSettings(s settings.Settings) error {
 		}
 	}
 	if err := settings.Save(g.settingsPath(), s); err != nil {
-		return err
+		g.logf("не удалось записать settings.json: %v", err)
+		return fmt.Errorf("не удалось записать настройки на диск: %v", err)
 	}
+	// читаем файл обратно: если запись «молча» не дошла до диска, пользователь узнает об этом сразу
+	back, err := settings.Load(g.settingsPath())
+	if err != nil || back.SubscriptionURL != s.SubscriptionURL || back.RulesURL != s.RulesURL {
+		g.logf("settings.json после записи не совпал с отправленным (ошибка чтения: %v)", err)
+		return errors.New("настройки записаны, но не читаются обратно (проверьте права на папку %ProgramData%\\VMVVPN)")
+	}
+	g.logf("настройки сохранены: подписка %s, правила %s", yesNo(s.SubscriptionURL != ""), yesNo(s.RulesURL != ""))
 	g.cur.Store(s)
 	g.update(func(st *State) {
 		st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
@@ -70,7 +79,13 @@ func (g *Guard) SetEnabled(on bool) error {
 func (g *Guard) RefreshNow(ctx context.Context) RefreshResult {
 	s := g.loadSettings()
 	g.logf("обновление по кнопке")
-	return g.refreshAll(ctx, s, true, true, true)
+	res := g.refreshAll(ctx, s, true, true, true)
+	changed, err := g.updateGeo(ctx, true)
+	res.GeoOK, res.GeoChanged = err == nil, changed
+	if err != nil {
+		res.GeoError = err.Error()
+	}
+	return res
 }
 
 // LogTail возвращает последние n строк журнала службы (там нет секретов: ссылки маскируются).
@@ -94,4 +109,11 @@ func (g *Guard) LogTail(n int) []string {
 		lines = lines[len(lines)-n:]
 	}
 	return lines
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "указана"
+	}
+	return "не указана"
 }

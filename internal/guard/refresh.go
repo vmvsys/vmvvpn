@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"vmvvpn/internal/geo"
 	"vmvvpn/internal/netfetch"
 	"vmvvpn/internal/settings"
 	"vmvvpn/internal/sub"
@@ -124,6 +125,9 @@ type RefreshResult struct {
 	RulesError   string `json:"rules_error,omitempty"`
 	RulesChanged bool   `json:"rules_changed"`
 	RulesSummary string `json:"rules_summary,omitempty"`
+	GeoOK        bool   `json:"geo_ok"`
+	GeoChanged   bool   `json:"geo_changed"`
+	GeoError     string `json:"geo_error,omitempty"`
 }
 
 type refresher struct {
@@ -217,6 +221,52 @@ func (g *Guard) refreshLoop(ctx context.Context) {
 		}
 		rctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		g.refreshAll(rctx, s, subDue, rulesDue, subDue && urlChanged)
+		cancel()
+	}
+}
+
+// ---------- обновление баз geoip/geosite ----------
+
+// updateGeo скачивает базы, если пора (или force). Если файлы сменились и Xray работает — перезапускает его,
+// чтобы новые базы применились без участия пользователя.
+func (g *Guard) updateGeo(ctx context.Context, force bool) (changed bool, err error) {
+	if !force && !geo.Due(g.opt.DataDir, time.Now()) {
+		return false, nil
+	}
+	changed, err = geo.Update(ctx, g.opt.DataDir, g.logf)
+	m := geo.LoadMeta(g.opt.DataDir)
+	g.update(func(st *State) { st.GeoUpdated, st.GeoChecked, st.GeoError = m.Updated, m.Checked, m.Error })
+	if err != nil {
+		g.logf("базы geo не обновились: %v", err)
+		return false, err
+	}
+	if changed {
+		g.reloadGeo()
+		if g.Snapshot().Running {
+			g.logf("базы geo обновлены — перезапуск туннеля для применения")
+			g.requestRestart()
+		}
+	}
+	return changed, nil
+}
+
+// geoLoop проверяет базы вскоре после старта и далее по таймеру (раз в сутки, после сбоя — раз в час).
+func (g *Guard) geoLoop(ctx context.Context) {
+	m := geo.LoadMeta(g.opt.DataDir)
+	g.update(func(st *State) { st.GeoUpdated, st.GeoChecked, st.GeoError = m.Updated, m.Checked, m.Error })
+	first := time.NewTimer(geoStartDelay)
+	defer first.Stop()
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-first.C:
+		case <-t.C:
+		}
+		uctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		_, _ = g.updateGeo(uctx, false)
 		cancel()
 	}
 }

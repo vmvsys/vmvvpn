@@ -72,7 +72,8 @@ vmvvpn.exe run                    запуск в окне консоли без
 
 | Что | Где |
 |---|---|
-| Программа, `xray.exe`, `wintun.dll`, `geoip.dat`, `geosite.dat` | `C:\Program Files\VMVVPN` (писать может только администратор) |
+| Программа, `xray.exe`, `wintun.dll`, `geoip.dat`, `geosite.dat` (встроенные) | `C:\Program Files\VMVVPN` (писать может только администратор) |
+| Обновлённые `geoip.dat`/`geosite.dat` (скачиваются сами раз в сутки) | `C:\ProgramData\VMVVPN\geo` |
 | Настройки (ссылки!), кэши подписки и правил, журналы | `C:\ProgramData\VMVVPN` (доступ только у SYSTEM и администраторов) |
 | Журналы | `…\logs\vmvvpn.log` (служба), `xray.log`, `install.log`; ротация, полные ссылки не пишутся |
 | Профиль окна, `ui.json` | `%LOCALAPPDATA%\VMVVPN` (личная папка пользователя) |

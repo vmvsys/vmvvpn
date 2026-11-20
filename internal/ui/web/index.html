@@ -51,57 +51,63 @@
     </div>
 
     <section class="card section" aria-labelledby="h-links">
-      <h2 id="h-links">Ссылки</h2>
+      <h2 id="h-links" class="sr-only">Ссылки</h2>
       <div class="field">
-        <label class="lbl" for="sub-url">Ссылка на подписку</label>
-        <p class="hint">Адрес со списком серверов. Скопируйте его и нажмите «Вставить».</p>
-        <input class="input" id="sub-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
-        <div class="row">
-          <button class="btn small" id="sub-paste" type="button">Вставить из буфера</button>
-          <button class="btn small quiet" id="sub-check" type="button">Проверить</button>
+        <label class="lbl" for="sub-url">Подписка <small>— ссылка со списком серверов</small></label>
+        <div class="inline">
+          <input class="input" id="sub-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
+          <button class="btn" id="sub-paste" type="button">Вставить</button>
         </div>
         <p class="verdict" id="sub-verdict" aria-live="polite"></p>
       </div>
       <div class="field">
-        <label class="lbl" for="rules-url">Ссылка на правила (необязательно)</label>
-        <p class="hint">Конфиг Shadowrocket: какие сайты идут напрямую, а какие через VPN. Если пусто — всё через VPN.</p>
-        <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
-        <div class="row">
-          <button class="btn small" id="rules-paste" type="button">Вставить из буфера</button>
-          <button class="btn small quiet" id="rules-check" type="button">Проверить</button>
+        <label class="lbl" for="rules-url">Правила <small>— конфиг Shadowrocket, необязательно</small></label>
+        <div class="inline">
+          <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
+          <button class="btn" id="rules-paste" type="button">Вставить</button>
         </div>
         <p class="verdict" id="rules-verdict" aria-live="polite"></p>
       </div>
     </section>
 
-    <section class="card section" aria-labelledby="h-server">
-      <h2 id="h-server">Сервер</h2>
-      <div class="field">
-        <label class="lbl" for="server">Какой сервер использовать</label>
-        <select class="input" id="server"><option value="">Автоматически</option></select>
-        <p class="hint" style="margin-top:8px">При сбое программа сама перейдёт на другой сервер.</p>
-      </div>
-    </section>
-
-    <section class="card section" aria-labelledby="h-upd">
-      <h2 id="h-upd">Обновление</h2>
-      <div class="field">
-        <label class="lbl" for="sub-int">Подписку обновлять</label>
-        <select class="input" id="sub-int">
-          <option value="60">раз в час</option><option value="360">раз в 6 часов</option>
-          <option value="720">раз в 12 часов</option><option value="1440">раз в сутки</option>
-        </select>
-      </div>
-      <div class="field">
-        <label class="lbl" for="rules-int">Правила обновлять</label>
-        <select class="input" id="rules-int">
-          <option value="15">каждые 15 минут</option><option value="60">раз в час</option>
-          <option value="360">раз в 6 часов</option><option value="1440">раз в сутки</option>
-        </select>
+    <section class="card section" aria-labelledby="h-more">
+      <h2 id="h-more" class="sr-only">Работа</h2>
+      <div class="grid2">
+        <div class="field">
+          <label class="lbl" for="server">Сервер</label>
+          <select class="input" id="server"><option value="">Автоматически</option></select>
+        </div>
+        <div class="field">
+          <label class="lbl" for="udp">Звонки и игры (UDP)</label>
+          <select class="input" id="udp">
+            <option value="">Автоматически</option>
+            <option value="xudp">Всегда XUDP</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="lbl" for="sub-int">Подписку обновлять</label>
+          <select class="input" id="sub-int">
+            <option value="60">раз в час</option><option value="360">раз в 6 часов</option>
+            <option value="720">раз в 12 часов</option><option value="1440">раз в сутки</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="lbl" for="rules-int">Правила обновлять</label>
+          <select class="input" id="rules-int">
+            <option value="15">каждые 15 минут</option><option value="60">раз в час</option>
+            <option value="360">раз в 6 часов</option><option value="1440">раз в сутки</option>
+          </select>
+        </div>
+        <label class="check" title="Браузер быстрее переходит на обычное соединение"><input type="checkbox" id="quic"> Отключить QUIC</label>
+        <label class="check" title="Меньше сбоев в некоторых сетях"><input type="checkbox" id="ipv6"> Отключить IPv6</label>
       </div>
       <div class="row">
         <button class="btn" id="refresh" type="button">Обновить сейчас</button>
+        <button class="btn" id="open-log" type="button">Журнал</button>
+        <button class="btn quiet" id="text-smaller" type="button" aria-label="Уменьшить текст">А−</button>
+        <button class="btn quiet" id="text-bigger" type="button" aria-label="Увеличить текст">А+</button>
       </div>
+      <p class="hint" id="geo-line" style="margin:8px 0 0"></p>
       <p class="result" id="refresh-result" hidden aria-live="polite"></p>
       <details class="more" id="rules-details" hidden>
         <summary id="rules-summary">Правила</summary>
@@ -109,27 +115,10 @@
       </details>
     </section>
 
-    <section class="card section" aria-labelledby="h-adv">
-      <h2 id="h-adv">Дополнительно</h2>
-      <div class="field">
-        <label class="lbl" for="udp">Звонки и игры (UDP)</label>
-        <select class="input" id="udp">
-          <option value="">Автоматически (рекомендуется)</option>
-          <option value="xudp">Всегда использовать XUDP</option>
-        </select>
-      </div>
-      <label class="check"><input type="checkbox" id="quic"> Отключить QUIC (браузер быстрее переходит на обычное соединение)</label>
-      <label class="check"><input type="checkbox" id="ipv6"> Отключить IPv6 (меньше сбоев на некоторых сетях)</label>
-      <div class="row">
-        <button class="btn" id="open-log" type="button">Открыть журнал</button>
-        <button class="btn quiet" id="text-smaller" type="button" aria-label="Уменьшить текст">А−</button>
-        <button class="btn quiet" id="text-bigger" type="button" aria-label="Увеличить текст">А+</button>
-      </div>
-    </section>
-
-    <div class="row" style="margin-top:0">
+    <div class="actions">
       <button class="btn primary" id="save" type="button">Сохранить</button>
       <button class="btn" id="cancel" type="button">Отмена</button>
+      <p class="save-msg" id="save-msg" role="status" aria-live="polite"></p>
     </div>
   </main>
 

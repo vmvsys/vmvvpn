@@ -88,24 +88,10 @@ func dwmSet(hwnd uintptr, attr uint32, val int32) bool {
 	return r == 0
 }
 
-// applyBackdrop включает скруглённые углы, тёмную рамку и фон Mica (или Acrylic для всплывающего окна).
-// Возвращает true, если материал применён и страница может быть прозрачной.
-func applyBackdrop(hwnd uintptr, dark, popup bool) bool {
+// applyFrame включает скруглённые углы и тёмную рамку окна (по теме Windows).
+func applyFrame(hwnd uintptr, dark bool) {
 	dwmSet(hwnd, 20, boolInt(dark)) // DWMWA_USE_IMMERSIVE_DARK_MODE
 	dwmSet(hwnd, 33, 2)             // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
-	if windowsBuild() < 22621 {
-		return false // Windows 10 и ранние сборки 11: без Mica
-	}
-	kind := int32(2) // DWMSBT_MAINWINDOW (Mica)
-	if popup {
-		kind = 3 // DWMSBT_TRANSIENTWINDOW (Acrylic)
-	}
-	if !dwmSet(hwnd, 38, kind) { // DWMWA_SYSTEMBACKDROP_TYPE
-		return false
-	}
-	margins := [4]int32{-1, -1, -1, -1}
-	r, _, _ := pDwmExtendFrame.Call(hwnd, uintptr(unsafe.Pointer(&margins)))
-	return r == 0
 }
 
 func boolInt(b bool) int32 {

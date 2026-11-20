@@ -342,7 +342,7 @@ func (t *tray) togglePopup() {
 	}
 	x, y := CursorPos()
 	u := t.srv.URL("/popup.html", nil)
-	cmd = t.launch("popup", u, x, y, 340, 392, func() {
+	cmd = t.launch("popup", u, x, y, 340, 380, func() {
 		t.mu.Lock()
 		t.popup, t.popupGone = nil, time.Now()
 		t.mu.Unlock()
@@ -371,7 +371,7 @@ func (t *tray) openMainWith(q url.Values) {
 		}
 	}
 	u := t.srv.URL("/", q)
-	cmd = t.launch("main", u, 0, 0, 460, 720, func() {
+	cmd = t.launch("main", u, 0, 0, 520, 710, func() {
 		t.mu.Lock()
 		t.mainWin = nil
 		t.mu.Unlock()

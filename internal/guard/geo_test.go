@@ -1,0 +1,78 @@
+package guard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"vmvvpn/internal/geo"
+)
+
+func init() { geoStartDelay = time.Hour } // тесты не должны ходить за базами в сеть
+
+func geoipBlob() []byte {
+	var out []byte
+	for _, c := range []string{"private", "cn", "ru"} {
+		msg := append([]byte{0x0a, byte(len(c))}, c...)
+		out = append(out, 0x0a, byte(len(msg)))
+		out = append(out, msg...)
+	}
+	pad := make([]byte, 120<<10)
+	out = append(out, 0x12, byte(len(pad)&0x7f|0x80), byte(len(pad)>>7&0x7f|0x80), byte(len(pad)>>14))
+	return append(out, pad...)
+}
+
+// Базы обновляются сами, статус попадает в состояние, Xray берёт файлы из каталога обновления.
+func TestGeoAutoUpdate(t *testing.T) {
+	files := map[string][]byte{"geoip.dat": geoipBlob(), "geosite.dat": make([]byte, 150<<10)}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if n, ok := strings.CutSuffix(p, ".sha256sum"); ok {
+			s := sha256.Sum256(files[n])
+			w.Write([]byte(hex.EncodeToString(s[:]) + "  " + n))
+			return
+		}
+		if b, ok := files[p]; ok {
+			w.Write(b)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	old := geo.Sources
+	geo.Sources = []string{srv.URL + "/"}
+	defer func() { geo.Sources = old }()
+
+	data, inst := t.TempDir(), t.TempDir()
+	g := New(Options{DataDir: data, InstallDir: inst, Version: "t"})
+	if g.assetDir() != inst {
+		t.Fatalf("до обновления — каталог установки, а не %s", g.assetDir())
+	}
+	changed, err := g.updateGeo(t.Context(), false)
+	if err != nil || !changed {
+		t.Fatalf("updateGeo: changed=%v err=%v", changed, err)
+	}
+	if g.assetDir() != geo.Dir(data) {
+		t.Fatalf("после обновления Xray должен читать %s, а читает %s", geo.Dir(data), g.assetDir())
+	}
+	if st := g.Snapshot(); st.GeoUpdated.IsZero() || st.GeoError != "" {
+		t.Fatalf("состояние: %+v", st)
+	}
+	// не пора — второй вызов ничего не делает
+	if changed, _ := g.updateGeo(t.Context(), false); changed {
+		t.Fatal("повторная проверка сразу не нужна")
+	}
+	// откат: если базы испортились, берём встроенные
+	if err := os.WriteFile(filepath.Join(geo.Dir(data), "geoip.dat"), []byte("мусор"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if g.assetDir() != inst {
+		t.Fatal("испорченные базы должны игнорироваться")
+	}
+}

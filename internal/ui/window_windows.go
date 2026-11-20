@@ -38,9 +38,9 @@ const (
 	swpShowWindow  = 0x0040
 )
 
-// transparentBackground делает фон WebView2 прозрачным, чтобы был виден материал Mica под страницей.
-// Доступ к *edge.Chromium идёт через рефлексию: библиотека не выставляет его наружу.
-func transparentBackground(w webview2.WebView) (ok bool) {
+// setBackground задаёт непрозрачный цвет фона WebView2 (под страницей): без белой вспышки при загрузке
+// и без «просвечивания» рабочего стола. Доступ к *edge.Chromium идёт через рефлексию: библиотека не выставляет его наружу.
+func setBackground(w webview2.WebView, dark bool) (ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
@@ -63,7 +63,12 @@ func transparentBackground(w webview2.WebView) (ok bool) {
 	if c2 == nil {
 		return false
 	}
-	return c2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 0, R: 0, G: 0, B: 0}) == nil
+	// те же цвета, что --bg в app.css
+	col := edge.COREWEBVIEW2_COLOR{A: 255, R: 0xf3, G: 0xf3, B: 0xf3}
+	if dark {
+		col = edge.COREWEBVIEW2_COLOR{A: 255, R: 0x20, G: 0x20, B: 0x20}
+	}
+	return c2.PutDefaultBackgroundColor(col) == nil
 }
 
 // RunWindow открывает окно с веб-интерфейсом и работает, пока оно не закроется.
@@ -109,6 +114,7 @@ func RunWindow(o WindowOptions) error {
 		defer os.Remove(icoPath)
 	}
 
+	var x0, y0 int
 	if popup {
 		// без рамки и заголовка, поверх всех окон, не в панели задач; позиция — рядом с треем
 		x := px - w/2
@@ -118,24 +124,19 @@ func RunWindow(o WindowOptions) error {
 		}
 		x = clamp(x, int(area.Left)+int(8*scale), int(area.Right)-w-int(8*scale))
 		y = clamp(y, int(area.Top)+int(8*scale), int(area.Bottom)-h-int(8*scale))
+		x0, y0 = x, y
 		pSetWindowLongPtrW.Call(hwnd, gwlStyle, wsPopup|wsVisible)
 		ex, _, _ := pGetWindowLongPtrW.Call(hwnd, gwlExStyle)
 		pSetWindowLongPtrW.Call(hwnd, gwlExStyle, ex|wsExToolWindow|wsExTopmost)
 		pSetWindowPos.Call(hwnd, ^uintptr(0) /* HWND_TOPMOST */, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpFrameChange|swpShowWindow)
 	} else {
-		wv.SetSize(int(float64(360)*scale), int(float64(560)*scale), webview2.HintMin)
+		wv.SetSize(int(float64(420)*scale), int(float64(520)*scale), webview2.HintMin)
 	}
 
-	mica := applyBackdrop(hwnd, o.Dark, popup)
-	if mica && !transparentBackground(wv) {
-		mica = false
-	}
-	if mica {
-		// страница прозрачная только если материал действительно включён
-		if o.URL != "" {
-			o.URL += "&mica=1"
-		}
-	}
+	// Mica и прозрачные страницы убраны: на части систем материал рисовался светлым при тёмной теме,
+	// и текст сливался с фоном. Теперь фон страницы всегда непрозрачный и совпадает с темой.
+	applyFrame(hwnd, o.Dark)
+	setBackground(wv, o.Dark)
 
 	_ = wv.Bind("vmvvpnClose", func() { wv.Dispatch(func() { wv.Terminate() }) })
 	wv.Init(`window.vmvvpnClose = window.vmvvpnClose || function(){};`)
@@ -178,6 +179,13 @@ func RunWindow(o WindowOptions) error {
 		}()
 	}
 
+	if popup {
+		// стиль без рамки иногда сбрасывается при показе окна — применяем ещё раз уже в цикле сообщений
+		wv.Dispatch(func() {
+			pSetWindowLongPtrW.Call(hwnd, gwlStyle, wsPopup|wsVisible)
+			pSetWindowPos.Call(hwnd, ^uintptr(0), uintptr(x0), uintptr(y0), uintptr(w), uintptr(h), swpFrameChange|swpShowWindow)
+		})
+	}
 	wv.Navigate(o.URL)
 	wv.Run()
 	return nil
