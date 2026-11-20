@@ -220,3 +220,37 @@ dialog pre { margin: 0; padding: 12px 16px; height: 52vh; overflow: auto; font: 
 dialog .dlg-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--card-stroke); }
 
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 12px 18px; border-radius: 10px; background: var(--text); color: var(--bg); font-weight: 500; box-shadow: var(--shadow); z-index: 10; max-width: 90vw; }
+
+/* ---------- режимы, трафик ---------- */
+.modes { display: flex; width: 100%; gap: 4px; padding: 4px; margin: 0 0 12px; background: var(--subtle); border-radius: 10px; }
+.mode { flex: 1; min-height: 38px; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text); font-weight: 500; cursor: pointer; }
+.mode:hover { background: var(--subtle-hover); }
+.mode[aria-checked="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pair .fact { flex-direction: column; gap: 0; }
+.pair .fact dd { text-align: left; }
+.fact dd span + span { margin-left: 10px; }
+.fact .dim { color: var(--text-2); font-weight: 500; }
+@media (max-height: 760px) { .facts { gap: 6px; } .fact { padding: 8px 14px; } .power-wrap { width: 130px; height: 130px; margin: 2px 0 10px; } .power svg { width: 52px; height: 52px; } .status { font-size: 1.35rem; } .substatus { margin-bottom: 8px; } }
+
+/* ---------- «Дополнительно» ---------- */
+details.adv { margin-top: 8px; }
+details.adv summary::-webkit-details-marker { display: none; }
+details.adv summary::before { content: '▸'; margin-right: 8px; color: var(--text-2); }
+details.adv[open] summary::before { content: '▾'; }
+details.adv summary { cursor: pointer; padding: 6px 0; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
+.grid2.checks { margin-top: 2px; }
+
+/* ---------- журнал маршрутов ---------- */
+.routes-bar { padding: 8px 16px 0; }
+#routes-note { padding: 0 16px; margin: 6px 0 4px; }
+.routes-wrap { max-height: 46vh; overflow: auto; padding: 0 16px 8px; }
+table.routes { width: 100%; border-collapse: collapse; font-size: .9333rem; }
+table.routes th { text-align: left; position: sticky; top: 0; background: var(--card); padding: 6px 6px; border-bottom: 1px solid var(--card-stroke); color: var(--text-2); font-weight: 600; }
+table.routes td { padding: 6px 6px; border-bottom: 1px solid var(--card-stroke); overflow-wrap: anywhere; }
+table.routes .num { text-align: right; }
+.out { font-weight: 600; white-space: nowrap; }
+.out.proxy { color: var(--accent); }
+.out.direct { color: var(--ok); }
+.out.block { color: var(--err); }
+.routes-empty { padding: 14px 16px; color: var(--text-2); }

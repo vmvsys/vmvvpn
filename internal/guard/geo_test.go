@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net"
@@ -130,5 +131,46 @@ func TestIPv6BlockedWhenUnusable(t *testing.T) {
 	p := ParamsFrom(s, sub.Server{Remark: "x", Address: "a.example", Port: 443, ID: "11111111-2222-3333-4444-555555555555", Network: "raw", Security: "none"}, "", nil)
 	if !p.IPv6Block || !p.IPv6Unusable {
 		t.Fatalf("параметры генератора: %+v", p)
+	}
+}
+
+func TestTrafficLoopCountsAndSpeed(t *testing.T) {
+	oldFn, oldEvery := tunCounters, trafficEvery
+	defer func() { tunCounters, trafficEvery = oldFn, oldEvery }()
+	trafficEvery = 20 * time.Millisecond
+	var rx, tx uint64
+	tunCounters = func() (uint64, uint64, bool) { rx += 10_000; tx += 1_000; return rx, tx, true }
+
+	dir := t.TempDir()
+	g := New(Options{DataDir: dir, InstallDir: dir, Version: "t"})
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	g.trafficLoop(ctx)
+	st := g.Snapshot()
+	if !st.StatsOK || st.RxBytes < 30_000 || st.TxBytes < 3_000 || st.RxSpeed == 0 || st.TxSpeed == 0 {
+		t.Fatalf("состояние: %+v", st)
+	}
+	if st.RxBytes != 10*st.TxBytes {
+		t.Fatalf("загрузка и отправка перепутаны: rx=%d tx=%d", st.RxBytes, st.TxBytes)
+	}
+	g.resetTraffic()
+	if g.totRx != 0 || g.totTx != 0 {
+		t.Fatal("счётчики сеанса должны обнуляться")
+	}
+	// адаптер создан заново (счётчики упали): не считаем отрицательную разницу
+	rx, tx = 1_000_000, 1_000_000
+	n := 0
+	tunCounters = func() (uint64, uint64, bool) {
+		n++
+		if n > 2 {
+			return 5, 5, true
+		}
+		return rx, tx, true
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel2()
+	g.trafficLoop(ctx2)
+	if g.totRx > 1_000_000 {
+		t.Fatalf("после сброса счётчиков адаптера итог не должен взлетать: %d", g.totRx)
 	}
 }

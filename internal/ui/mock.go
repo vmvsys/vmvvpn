@@ -58,7 +58,7 @@ func (m *Mock) Snapshot() guard.State {
 	st := guard.State{
 		Version: "1.0.0", Enabled: false, Phase: guard.PhaseOff, SubURLSet: m.set.SubscriptionURL != "",
 		Servers: 4, Names: []string{"Нидерланды · NL-1", "Германия · DE-1", "Финляндия · FI-1", "США · US-1"},
-		LastRefresh: now.Add(-37 * time.Minute), PreferredSrv: m.set.PreferredServer, UDP: "ok",
+		LastRefresh: now.Add(-37 * time.Minute), PreferredSrv: m.set.PreferredServer, UDP: "ok", Mode: m.set.Mode,
 	}
 	st.Rules = rules.Status{
 		URLSet: m.set.RulesURL != "", Active: m.set.RulesURL != "", LastOK: now.Add(-12 * time.Minute),
@@ -75,6 +75,7 @@ func (m *Mock) Snapshot() guard.State {
 		st.Enabled, st.Phase, st.Running, st.Healthy = true, guard.PhaseOn, true, true
 		st.Server, st.Since = "Нидерланды · NL-1", now.Add(-2*time.Hour)
 		st.ExitIP, st.PingMS = "203.0.113.7", 48 // адрес из диапазона документации
+		st.StatsOK, st.RxBytes, st.TxBytes, st.RxSpeed, st.TxSpeed = true, 1_340_000_000, 212_000_000, 2_400_000, 180_000
 		if m.scenario == "udpfail" {
 			st.UDP = "fail"
 		}
@@ -155,6 +156,21 @@ func (m *Mock) ExplainTarget(ctx context.Context, input string) (rules.Explanati
 		t.IPs = []netip.Addr{netip.MustParseAddr("203.0.113.20")}
 	}
 	return c.Explain(t, nil), nil
+}
+
+func (m *Mock) RouteJournal(limit int) []guard.RouteEntry {
+	now := time.Now()
+	return []guard.RouteEntry{
+		{Host: "www.yandex.ru", Outbound: "direct", Net: "tcp", Port: 443, Count: 42, Last: now.Add(-20 * time.Second)},
+		{Host: "vpn.example.org", Outbound: "proxy", Net: "tcp", Port: 443, Count: 7, Last: now.Add(-1 * time.Minute)},
+		{Host: "whoer.net", Outbound: "proxy", Net: "tcp", Port: 443, Count: 3, Last: now.Add(-4 * time.Minute)},
+		{Host: "ads.example", Outbound: "block", Net: "tcp", Port: 443, Count: 15, Last: now.Add(-9 * time.Minute)},
+		{Host: "77.88.55.88", Outbound: "direct", Net: "udp", Port: 443, Count: 2, Last: now.Add(-30 * time.Minute)},
+	}
+}
+func (m *Mock) ClearRouteJournal() {}
+func (m *Mock) PingServers(ctx context.Context) map[string]int {
+	return map[string]int{"Нидерланды · NL-1": 48, "Германия · DE-1": 63, "Финляндия · FI-1": 97, "США · US-1": -1}
 }
 
 // IsOffline сообщает, что сценарий имитирует отсутствие службы.

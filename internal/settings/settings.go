@@ -24,6 +24,14 @@ type Settings struct {
 	RulesRefreshMinutes int `json:"rules_refresh_minutes"`
 	// Режим UDP: "" или "native" — как есть (с flow=xtls-rprx-vision Xray сам включает XUDP); "xudp" — принудительно.
 	UDPMode string `json:"udp_mode"`
+	// Режим: "rules" — по правилам из конфига (по умолчанию), "global" — всё через VPN, "direct" — всё напрямую.
+	Mode string `json:"mode"`
+	// Kill Switch: пока VPN работает, трафик других программ может выходить только через туннель (WFP-фильтры Xray).
+	KillSwitch bool `json:"kill_switch"`
+	// Уведомления Windows: потеря соединения, смена сервера, восстановление.
+	Notify bool `json:"notify"`
+	// Вести журнал маршрутов (какие сайты куда пошли). Хранится ограниченно: 7 дней и не более 1500 сайтов.
+	RouteLog bool `json:"route_log"`
 	// Как часто обновлять подписку, минуты.
 	RefreshMinutes int `json:"refresh_minutes"`
 	// Часть названия сервера, который нужно предпочитать (пусто = первый в списке).
@@ -53,6 +61,9 @@ func Default() Settings {
 	return Settings{
 		RefreshMinutes:      360,
 		RulesRefreshMinutes: 60,
+		Mode:                "rules",
+		Notify:              true,
+		RouteLog:            true,
 		BypassRU:            true,
 		BypassDomains: []string{
 			"domain:ru", "domain:su", "domain:xn--p1ai",
@@ -91,6 +102,14 @@ func (s *Settings) Normalize() {
 		s.UDPMode = "xudp"
 	default:
 		s.UDPMode = ""
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Mode)) {
+	case "global":
+		s.Mode = "global"
+	case "direct":
+		s.Mode = "direct"
+	default:
+		s.Mode = "rules"
 	}
 	s.RulesURL = NormalizeURL(s.RulesURL)
 	s.IPv6 = strings.ToLower(strings.TrimSpace(s.IPv6))

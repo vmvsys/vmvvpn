@@ -27,10 +27,20 @@
     <h1 class="status" id="status" aria-live="polite">Загрузка…</h1>
     <p class="substatus" id="substatus"></p>
 
+    <div class="modes" id="modes" role="radiogroup" aria-label="Режим работы" hidden>
+      <button type="button" class="mode" role="radio" data-mode="rules" aria-checked="true" title="Сайты идут через VPN или напрямую по правилам вашего конфига">По правилам</button>
+      <button type="button" class="mode" role="radio" data-mode="global" aria-checked="false" title="Весь интернет идёт через VPN, правила не применяются">Всё через VPN</button>
+      <button type="button" class="mode" role="radio" data-mode="direct" aria-checked="false" title="Весь интернет идёт напрямую, мимо VPN (туннель остаётся включённым)">Всё напрямую</button>
+    </div>
+
     <dl class="facts">
       <div class="card fact"><dt>Сервер</dt><dd id="f-server">—</dd></div>
-      <div class="card fact" id="row-ip" hidden><dt>Ваш IP через VPN</dt><dd id="f-ip">—</dd></div>
-      <div class="card fact" id="row-ping" hidden><dt>Пинг до сервера</dt><dd id="f-ping">—</dd></div>
+      <div class="pair" id="row-ipping" hidden>
+        <div class="card fact"><dt>Ваш IP через VPN</dt><dd id="f-ip">—</dd></div>
+        <div class="card fact"><dt>Пинг</dt><dd id="f-ping">—</dd></div>
+      </div>
+      <div class="card fact" id="row-speed" hidden><dt>Скорость</dt><dd><span id="f-down">—</span> <span id="f-up">—</span></dd></div>
+      <div class="card fact" id="row-traffic" hidden><dt>Трафик за сеанс</dt><dd><span id="f-rx">—</span> <span id="f-tx">—</span></dd></div>
       <div class="card fact"><dt>Обновлено</dt><dd id="f-updated">—</dd></div>
     </dl>
     <div class="card notice warn" id="udp-warn" hidden>
@@ -100,13 +110,22 @@
             <option value="360">раз в 6 часов</option><option value="1440">раз в сутки</option>
           </select>
         </div>
-        <label class="check" title="Браузер быстрее переходит на обычное соединение"><input type="checkbox" id="quic"> Отключить QUIC</label>
-        <label class="check" title="Меньше сбоев в некоторых сетях"><input type="checkbox" id="ipv6"> Отключить IPv6</label>
       </div>
+      <details class="adv" id="adv">
+        <summary>Дополнительно</summary>
+        <div class="grid2 checks">
+          <label class="check" title="Браузер быстрее переходит на обычное соединение"><input type="checkbox" id="quic"> Отключить QUIC</label>
+          <label class="check" title="Меньше сбоев в некоторых сетях"><input type="checkbox" id="ipv6"> Отключить IPv6</label>
+          <label class="check" title="Пока VPN работает, трафик других программ выходит только через него (локальная сеть доступна). Если VPN не работает, интернет у этих программ не открывается"><input type="checkbox" id="kill"> Kill Switch (блокировать трафик мимо VPN)</label>
+          <label class="check" title="Сообщения Windows о потере связи, восстановлении и смене сервера"><input type="checkbox" id="notify"> Уведомления</label>
+          <label class="check" title="Список сайтов и того, куда они пошли. Хранится не дольше недели, не более 1500 сайтов"><input type="checkbox" id="routelog"> Журнал маршрутов</label>
+        </div>
+        <p class="hint" id="kill-hint" hidden>Kill Switch включён: пинг до серверов и прямая загрузка подписки не работают, пока VPN включён.</p>
+      </details>
       <div class="row">
         <button class="btn" id="refresh" type="button">Обновить сейчас</button>
         <button class="btn" id="explain-open" type="button">Проверить сайт</button>
-        <button class="btn" id="open-log" type="button">Журнал</button>
+        <button class="btn" id="open-log" type="button">Журналы</button>
       </div>
       <p class="hint" id="geo-line" style="margin:8px 0 0"></p>
       <p class="result" id="refresh-result" hidden aria-live="polite"></p>
@@ -130,12 +149,21 @@
 </div>
 
 <dialog id="log-dlg" aria-labelledby="log-title">
-  <div class="dlg-head"><h2 id="log-title">Журнал</h2><button class="btn quiet small" id="log-close" type="button">Закрыть</button></div>
+  <div class="dlg-head"><h2 id="log-title">Журналы</h2><button class="btn quiet small" id="log-close" type="button">Закрыть</button></div>
   <div class="tabs" role="tablist">
     <button class="btn small tab" id="tab-svc" type="button" role="tab" aria-selected="true">Служба</button>
     <button class="btn small tab" id="tab-xray" type="button" role="tab" aria-selected="false">Xray</button>
+    <button class="btn small tab" id="tab-routes" type="button" role="tab" aria-selected="false">Маршруты</button>
   </div>
   <pre id="log-text" tabindex="0">Загрузка…</pre>
+  <div id="routes-pane" hidden>
+    <div class="inline routes-bar">
+      <input class="input" id="routes-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Найти сайт">
+      <button class="btn small" id="routes-clear" type="button">Очистить</button>
+    </div>
+    <p class="hint" id="routes-note"></p>
+    <div class="routes-wrap"><table class="routes" id="routes-table"><thead><tr><th>Сайт</th><th>Куда</th><th class="num">Раз</th><th>Когда</th></tr></thead><tbody id="routes-body"></tbody></table></div>
+  </div>
   <p class="diag-msg" id="diag-msg" role="status" aria-live="polite" hidden></p>
   <div class="dlg-foot">
     <button class="btn small primary" id="diag-save" type="button" title="Соберёт отчёт для разбора неполадок и положит файл на рабочий стол">Сохранить диагностику на рабочий стол</button>

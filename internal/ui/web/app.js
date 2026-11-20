@@ -7,6 +7,15 @@
     busy: '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
   };
 
+  // ---------- форматирование ----------
+  const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+  function fmtBytes(n) {
+    const u = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']; let i = 0; let v = n || 0;
+    while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+    return nf.format(i === 0 ? Math.round(v) : v) + '\u00a0' + u[i];
+  }
+  const fmtSpeed = (n) => fmtBytes(n) + '/с';
+
   $('logo').innerHTML = VM.LOGO_SVG;
   $('power').innerHTML = VM.POWER_SVG;
 
@@ -44,11 +53,19 @@
       ? s.server + (pref ? '' : ' · автовыбор')
       : (pref ? pref + ' · выбран вами' : (s.sub_url_set ? 'выберется автоматически' : '—'));
     const live = s.phase === 'on' && !offline;
-    $('row-ip').hidden = $('row-ping').hidden = !live;
+    $('row-ipping').hidden = !live;
     if (live) {
       $('f-ip').textContent = s.exit_ip || 'определяю…';
-      $('f-ping').textContent = s.ping_ms > 0 ? s.ping_ms + ' мс' : (s.ping_ms < 0 ? 'нет ответа' : 'измеряю…');
+      $('f-ping').textContent = s.ping_ms > 0 ? s.ping_ms + '\u00a0мс' : (s.ping_ms < 0 ? '—' : 'измеряю…');
     }
+    const stats = live && s.stats_ok;
+    $('row-speed').hidden = $('row-traffic').hidden = !stats;
+    if (stats) {
+      $('f-down').textContent = '↓ ' + fmtSpeed(s.rx_speed); $('f-up').textContent = '↑ ' + fmtSpeed(s.tx_speed);
+      $('f-rx').textContent = '↓ ' + fmtBytes(s.rx_bytes); $('f-tx').textContent = '↑ ' + fmtBytes(s.tx_bytes);
+    }
+    $('modes').hidden = !(s.sub_url_set || s.enabled) || offline;
+    document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === (s.mode || 'rules'))));
     $('f-updated').textContent = s.sub_url_set ? VM.when(s.last_refresh) : '—';
     $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
     $('setup-card').hidden = d.phase !== 'unconfigured';
@@ -83,6 +100,13 @@
       if (e.status === 409) { VM.toast(e.message); show('settings'); } else VM.toast(e.message);
     }
   });
+  document.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', async () => {
+    const mode = b.dataset.mode;
+    if (state) state.mode = mode;
+    render();
+    try { await VM.api('PUT', '/settings', { mode }, 20000); VM.toast({ rules: 'Режим: по правилам', global: 'Режим: всё через VPN', direct: 'Режим: всё напрямую' }[mode]); await poll(); }
+    catch (e) { VM.toast(e.message); await poll(); }
+  }));
   $('open-settings').addEventListener('click', () => show('settings'));
   $('setup-go').addEventListener('click', () => show('settings'));
   $('back').addEventListener('click', () => show('home'));
@@ -103,6 +127,20 @@
     el.value = v;
   }
 
+  // Пинг рядом с названием сервера (служба измеряет время соединения с каждым в обход туннеля).
+  async function pingServers(killSwitch) {
+    if (killSwitch) return;
+    try {
+      const p = await VM.api('POST', '/ping', {}, 20000);
+      const sel = $('server');
+      [...sel.options].forEach((o) => {
+        if (!o.value || !(o.value in p)) return;
+        const ms = p[o.value];
+        o.textContent = o.value + ' — ' + (ms > 0 ? ms + '\u00a0мс' : 'нет ответа');
+      });
+    } catch (e) { /* без пинга список остаётся с именами */ }
+  }
+
   async function loadSettings() {
     try {
       loaded = await VM.api('GET', '/settings');
@@ -114,7 +152,12 @@
       $('udp').value = loaded.udp_mode || '';
       $('quic').checked = !!loaded.block_quic;
       $('ipv6').checked = loaded.ipv6 === 'block';
+      $('kill').checked = !!loaded.kill_switch;
+      $('notify').checked = !!loaded.notify;
+      $('routelog').checked = !!loaded.route_log;
+      $('kill-hint').hidden = !loaded.kill_switch;
       fillServers((state || {}).server_names, loaded.preferred_server);
+      pingServers(loaded.kill_switch);
       verdict('sub', null); verdict('rules', null);
       renderRulesInfo();
     } catch (e) { VM.toast(e.message); }
@@ -159,7 +202,7 @@
   }
   $('sub-paste').addEventListener('click', () => paste('sub'));
   $('rules-paste').addEventListener('click', () => paste('rules'));
-  ['sub-url', 'rules-url', 'sub-int', 'rules-int', 'server', 'udp', 'quic', 'ipv6'].forEach((id) => {
+  ['sub-url', 'rules-url', 'sub-int', 'rules-int', 'server', 'udp', 'quic', 'ipv6', 'kill', 'notify', 'routelog'].forEach((id) => {
     $(id).addEventListener('input', () => { dirty = true; });
     $(id).addEventListener('change', () => { dirty = true; });
   });
@@ -192,6 +235,9 @@
         udp_mode: $('udp').value,
         block_quic: $('quic').checked,
         ipv6: $('ipv6').checked ? 'block' : 'proxy',
+        kill_switch: $('kill').checked,
+        notify: $('notify').checked,
+        route_log: $('routelog').checked,
       };
       await VM.api('PUT', '/settings', body, 20000);
       // проверяем, что служба действительно запомнила ссылки
@@ -260,17 +306,64 @@
       const p = $('log-text'); p.scrollTop = p.scrollHeight;
     } catch (e) { $('log-text').textContent = e.message; }
   }
+  let routesTimer = null;
   function pickTab(name) {
     logFile = name;
     $('tab-svc').setAttribute('aria-selected', String(name === 'vmvvpn'));
     $('tab-xray').setAttribute('aria-selected', String(name === 'xray'));
-    loadLog();
+    $('tab-routes').setAttribute('aria-selected', String(name === 'routes'));
+    const routes = name === 'routes';
+    $('log-text').hidden = routes; $('routes-pane').hidden = !routes;
+    $('log-copy').hidden = routes;
+    clearInterval(routesTimer);
+    if (routes) { loadRoutes(); routesTimer = setInterval(loadRoutes, 3000); } else loadLog();
   }
+  function ago(iso) {
+    const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+    if (s < 60) return s + '\u00a0с назад';
+    if (s < 3600) return Math.round(s / 60) + '\u00a0мин назад';
+    if (s < 86400) return Math.round(s / 3600) + '\u00a0ч назад';
+    return Math.round(s / 86400) + '\u00a0дн назад';
+  }
+  const OUTL = { proxy: 'Через VPN', direct: 'Напрямую', block: 'Заблокирован' };
+  async function loadRoutes() {
+    try {
+      const r = await VM.api('GET', '/routes?limit=300');
+      const f = $('routes-filter').value.trim().toLowerCase();
+      const body = $('routes-body'); body.innerHTML = '';
+      $('routes-note').textContent = r.enabled
+        ? 'Последние обращения: хранятся не дольше недели и не больше 1500 сайтов. Адрес без имени — соединение без определённого названия сайта.'
+        : 'Журнал маршрутов выключен: включите его в настройках («Дополнительно»).';
+      const items = (r.items || []).filter((e) => !f || e.host.includes(f));
+      if (!items.length) {
+        const tr = document.createElement('tr'); const td = document.createElement('td');
+        td.colSpan = 4; td.className = 'routes-empty'; td.textContent = r.enabled ? 'Пока записей нет.' : '';
+        tr.appendChild(td); body.appendChild(tr); return;
+      }
+      for (const e of items) {
+        const tr = document.createElement('tr');
+        const cells = [e.host + (e.port && e.port !== 443 ? ':' + e.port : ''), null, String(e.count), ago(e.last)];
+        cells.forEach((t, i) => {
+          const td = document.createElement('td');
+          if (i === 1) { const s = document.createElement('span'); s.className = 'out ' + e.outbound; s.textContent = OUTL[e.outbound] || e.outbound; td.appendChild(s); }
+          else { td.textContent = t; if (i === 2) td.className = 'num'; }
+          tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      }
+    } catch (e) { $('routes-body').innerHTML = ''; $('routes-note').textContent = e.message; }
+  }
+  $('tab-routes').addEventListener('click', () => pickTab('routes'));
+  $('routes-filter').addEventListener('input', loadRoutes);
+  $('routes-clear').addEventListener('click', async () => {
+    try { await VM.api('POST', '/routes/clear', {}); VM.toast('Журнал маршрутов очищен'); loadRoutes(); } catch (e) { VM.toast(e.message); }
+  });
   $('open-log').addEventListener('click', () => { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); $('diag-msg').hidden = true; pickTab('vmvvpn'); });
   $('tab-svc').addEventListener('click', () => pickTab('vmvvpn'));
   $('tab-xray').addEventListener('click', () => pickTab('xray'));
-  $('log-close').addEventListener('click', () => dlg.close());
-  $('log-refresh').addEventListener('click', loadLog);
+  $('log-close').addEventListener('click', () => { clearInterval(routesTimer); dlg.close(); });
+  dlg.addEventListener('close', () => clearInterval(routesTimer));
+  $('log-refresh').addEventListener('click', () => (logFile === 'routes' ? loadRoutes() : loadLog()));
   $('log-copy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText($('log-text').textContent); VM.toast('Скопировано'); } catch (e) { VM.toast('Не удалось скопировать'); }
   });

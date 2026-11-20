@@ -88,3 +88,27 @@ func TestNormalizeURL(t *testing.T) {
 		}
 	}
 }
+
+func TestNewFeatureDefaultsAndMode(t *testing.T) {
+	d := Default()
+	if d.Mode != "rules" || !d.Notify || !d.RouteLog || d.KillSwitch {
+		t.Fatalf("умолчания: режим %q, уведомления %v, журнал маршрутов %v, kill switch %v", d.Mode, d.Notify, d.RouteLog, d.KillSwitch)
+	}
+	// старый settings.json без новых полей: действуют умолчания
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"subscription_url":"https://x.example/s","enabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil || s.Mode != "rules" || !s.Notify || !s.RouteLog {
+		t.Fatalf("старые настройки: %+v %v", s, err)
+	}
+	for in, want := range map[string]string{"global": "global", "DIRECT": "direct", " Rules ": "rules", "": "rules", "что-то": "rules"} {
+		s := Default()
+		s.Mode = in
+		s.Normalize()
+		if s.Mode != want {
+			t.Errorf("режим %q → %q, ожидалось %q", in, s.Mode, want)
+		}
+	}
+}

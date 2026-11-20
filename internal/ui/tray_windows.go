@@ -80,6 +80,8 @@ type tray struct {
 	tooltip string
 	toggle  *systray.MenuItem
 	mainWin *exec.Cmd
+
+	notifier Notifier // уведомления о потере связи, восстановлении и смене сервера
 }
 
 // RunTray запускает значок: один экземпляр на пользователя, значок в трее, окна — дочерними процессами.
@@ -136,6 +138,7 @@ func RunTray(o TrayOptions) error {
 		}
 	}()
 
+	registerToastApp()
 	enableDarkMenus()
 	uiLog("значок запущен, порт интерфейса %d", t.srv.Port)
 	systray.Run(t.onReady, func() {})
@@ -282,6 +285,9 @@ func IconFor(st guard.State, online bool) string {
 }
 
 func (t *tray) refreshUI(st guard.State, online bool) {
+	for _, toast := range t.notifier.Observe(st, online, st.Notify, time.Now()) {
+		go showToast(toast.Title, toast.Text)
+	}
 	icon, tip := IconFor(st, online), TooltipFor(st, online)
 	t.mu.Lock()
 	changeIcon, changeTip := icon != t.icon, tip != t.tooltip

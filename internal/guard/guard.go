@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -64,10 +65,13 @@ type Guard struct {
 	geoMu sync.Mutex
 	geo   map[string]bool // коды стран из geoip.dat (nil — ещё не загружены)
 
-	lat         latencyCache
-	idx         int // смещение выбранного сервера (для ротации)
-	probeStreak int
-	failStreak  int // подряд неудачных сессий (для статуса «пробую другой сервер»)
+	totRx, totTx uint64        // объём трафика за сеанс (атомарно)
+	srvList      atomic.Value  // []sub.Server: текущий список серверов подписки
+	routes       *RouteJournal // журнал маршрутов (какие сайты куда пошли)
+	lat          latencyCache
+	idx          int // смещение выбранного сервера (для ротации)
+	probeStreak  int
+	failStreak   int // подряд неудачных сессий (для статуса «пробую другой сервер»)
 
 	bg      sync.WaitGroup  // фоновые горутины: Run дожидается их при остановке
 	resume  <-chan struct{} // выход из сна от менеджера служб (Windows)
@@ -89,6 +93,7 @@ func New(o Options) *Guard {
 	}
 	g.cur.Store(settings.Default())
 	g.curK.Store("")
+	g.routes = NewRouteJournal(routeJournalPath(o.DataDir))
 	g.rules = rules.NewManager(filepath.Join(o.DataDir, "rules"), g.rulesOptions, g.logf)
 	g.rules.SetValidator(g.validateRules)
 	return g
@@ -217,6 +222,7 @@ func (g *Guard) Run(ctx context.Context) {
 	defer g.bg.Wait()
 	g.spawn(func() { g.refreshLoop(ctx) })
 	g.spawn(func() { g.geoLoop(ctx) })
+	g.spawn(func() { g.routeFlushLoop(ctx) })
 	fast := 0
 	first := true
 	for ctx.Err() == nil {
@@ -225,11 +231,14 @@ func (g *Guard) Run(ctx context.Context) {
 			st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
 			st.SubURLSet = s.SubscriptionURL != ""
 			st.IPv6Mode = ipv6Mode(s)
+			st.Mode, st.Notify = s.Mode, s.Notify
 		})
 		if !s.Enabled {
+			g.resetTraffic()
 			g.update(func(st *State) {
 				st.Phase, st.Running, st.Healthy, st.PID, st.Attempts, st.LastError = PhaseOff, false, false, 0, 0, ""
 				st.ExitIP, st.PingMS = "", 0
+				st.RxBytes, st.TxBytes, st.RxSpeed, st.TxSpeed = 0, 0, 0, 0
 			})
 			g.idle(ctx)
 			continue
@@ -266,7 +275,13 @@ func (g *Guard) Run(ctx context.Context) {
 		g.update(func(st *State) { st.Phase = PhaseConnecting })
 		res := g.session(ctx, s, srv)
 		g.curK.Store("")
-		g.update(func(st *State) { st.Running = false; st.Healthy = false; st.PID = 0; st.ExitIP, st.PingMS = "", 0 })
+		g.update(func(st *State) {
+			st.Running = false
+			st.Healthy = false
+			st.PID = 0
+			st.ExitIP, st.PingMS = "", 0
+			st.RxSpeed, st.TxSpeed = 0, 0
+		})
 
 		switch res.reason {
 		case endCtx:
@@ -365,6 +380,9 @@ func ParamsFrom(s settings.Settings, srv sub.Server, connect string, r *rules.Co
 		ConnectAddr:   connect,
 		BypassRU:      s.BypassRU,
 		BypassDomains: s.BypassDomains,
+		Mode:          s.Mode,
+		KillSwitch:    s.KillSwitch,
+		RouteLog:      s.RouteLog,
 		IPv6Block:     ipv6Blocked(s),
 		IPv6Unusable:  !ipv6Usable(),
 		BlockQUIC:     s.BlockQUIC,
@@ -587,10 +605,20 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 	lf := openAppend(filepath.Join(g.opt.DataDir, "logs", "xray.log"), 5<<20)
 	cmd := exec.Command(exe, "run", "-c", cfgPath)
 	g.prepCmd(cmd)
-	if lf != nil {
-		cmd.Stdout = lf
-		cmd.Stderr = lf
-		defer lf.Close()
+	{
+		// вывод Xray идёт через фильтр: сайты и выходы — в журнал маршрутов, в xray.log — только нужный уровень
+		var out io.Writer
+		if lf != nil {
+			out = lf
+			defer lf.Close()
+		}
+		var journal *RouteJournal
+		if s.RouteLog {
+			journal = g.routes
+		}
+		flt := newXrayLogFilter(out, s.LogLevel, journal)
+		cmd.Stdout = flt
+		cmd.Stderr = flt
 	}
 	if err := cmd.Start(); err != nil {
 		g.fail(fmt.Sprintf("не удалось запустить Xray: %v", err))
@@ -609,7 +637,10 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 	})
 	sctx, endSession := context.WithCancel(ctx)
 	defer endSession()
-	g.spawn(func() { g.pingLoop(sctx, net.JoinHostPort(connect, strconv.Itoa(srv.Port))) })
+	if !s.KillSwitch { // с Kill Switch прямые соединения службы блокируются, пинг до сервера измерить нельзя
+		g.spawn(func() { g.pingLoop(sctx, net.JoinHostPort(connect, strconv.Itoa(srv.Port))) })
+	}
+	g.spawn(func() { g.trafficLoop(sctx) })
 	stop := func() {
 		_ = cmd.Process.Kill()
 		select {
@@ -903,5 +934,20 @@ func (g *Guard) pingLoop(ctx context.Context, addr string) {
 			}
 		}
 		g.update(func(st *State) { st.PingMS = ms })
+	}
+}
+
+// routeFlushLoop сохраняет журнал маршрутов на диск (не чаще раза в минуту) и при остановке службы.
+func (g *Guard) routeFlushLoop(ctx context.Context) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			g.routes.Flush(true)
+			return
+		case <-t.C:
+			g.routes.Flush(false)
+		}
 	}
 }

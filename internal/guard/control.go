@@ -12,6 +12,7 @@ import (
 	"vmvvpn/internal/netfetch"
 	"vmvvpn/internal/rules"
 	"vmvvpn/internal/settings"
+	"vmvvpn/internal/sub"
 )
 
 // Settings возвращает текущие настройки.
@@ -40,12 +41,16 @@ func (g *Guard) SaveSettings(s settings.Settings) error {
 		g.logf("settings.json после записи не совпал с отправленным (ошибка чтения: %v)", err)
 		return errors.New("настройки записаны, но не читаются обратно (проверьте права на папку %ProgramData%\\VMVVPN)")
 	}
+	if !s.RouteLog {
+		g.routes.Clear() // журнал выключен — сохранённые сайты не оставляем
+	}
 	g.logf("настройки сохранены: ссылка на подписку: %s, на правила: %s", yesNo(s.SubscriptionURL != ""), yesNo(s.RulesURL != ""))
 	g.cur.Store(s)
 	g.update(func(st *State) {
 		st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
 		st.SubURLSet = s.SubscriptionURL != ""
 		st.IPv6Mode = ipv6Mode(s)
+		st.Mode, st.Notify = s.Mode, s.Notify
 	})
 	signal(g.wake)
 	signal(g.kick)
@@ -144,4 +149,37 @@ func (g *Guard) ExplainTarget(ctx context.Context, input string) (rules.Explanat
 		ex.Notes = append([]string{"DNS не определил адрес: " + resolveErr.Error()}, ex.Notes...)
 	}
 	return ex, nil
+}
+
+// RouteJournal возвращает записи журнала маршрутов (свежие первыми).
+func (g *Guard) RouteJournal(limit int) []RouteEntry { return g.routes.Snapshot(limit) }
+
+// ClearRouteJournal очищает журнал маршрутов.
+func (g *Guard) ClearRouteJournal() { g.routes.Clear() }
+
+// PingServers измеряет пинг (время TCP-соединения в обход туннеля) до всех серверов подписки: имя → мс, -1 — нет ответа.
+func (g *Guard) PingServers(ctx context.Context) map[string]int {
+	list, _ := g.srvList.Load().([]sub.Server)
+	out := make(map[string]int, len(list))
+	if len(list) == 0 {
+		return out
+	}
+	rtt := measure(ctx, list)
+	for _, s := range list {
+		name := s.Remark
+		if name == "" {
+			name = s.Address
+		}
+		d := rtt[s.Key()]
+		if d <= 0 {
+			out[name] = -1
+			continue
+		}
+		ms := int(d.Milliseconds())
+		if ms < 1 {
+			ms = 1
+		}
+		out[name] = ms
+	}
+	return out
 }

@@ -29,6 +29,9 @@ func TestXrayAcceptsGeneratedConfigs(t *testing.T) {
 			{"default", func(*Params) {}},
 			{"block-all", func(p *Params) { p.IPv6Block, p.BlockQUIC, p.BlockDNSLeak = true, true, true }},
 			{"xudp", func(p *Params) { p.UDPMode = "xudp" }},
+			{"mode-global", func(p *Params) { p.Mode, p.IPv6Block, p.BlockQUIC = "global", true, true }},
+			{"mode-direct", func(p *Params) { p.Mode = "direct" }},
+			{"killswitch-routelog", func(p *Params) { p.KillSwitch, p.RouteLog = true, true }},
 		} {
 			t.Run(name+"/"+variant.n, func(t *testing.T) {
 				p := Params{Server: mustServer(t, link), TunDNS: []string{"1.1.1.1"}, LogLevel: "warning", BypassRU: true,

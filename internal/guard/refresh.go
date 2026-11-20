@@ -72,6 +72,7 @@ func (g *Guard) loadServers(ctx context.Context, s settings.Settings, mode fetch
 }
 
 func (g *Guard) setServers(servers []sub.Server) {
+	g.srvList.Store(append([]sub.Server(nil), servers...))
 	names := make([]string, 0, len(servers))
 	for _, s := range servers {
 		n := s.Remark

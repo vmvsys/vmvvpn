@@ -113,3 +113,58 @@ func TestExplainWithoutRules(t *testing.T) {
 		t.Fatalf("ожидалось объяснение про отсутствие ссылки на правила, получено %v", err)
 	}
 }
+
+// Режим, Kill Switch, уведомления и журнал маршрутов сохраняются через весь путь.
+func TestModeAndKillSwitchSettings(t *testing.T) {
+	dir := t.TempDir()
+	g := guard.New(guard.Options{DataDir: dir, InstallDir: dir, Version: "t"})
+	s := NewServer(api.Handler(g, "t"), "t", "test", SystemEnv)
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	if resp, err := c.Get(s.URL("/", nil)); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+	}
+	base := "http://127.0.0.1:" + itoa(s.Port)
+	do := func(method, path, body string) string {
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		req.Header.Set("X-VMVPN", "1")
+		req.Header.Set("Origin", base)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	do("PUT", "/api/settings", `{"mode":"global","kill_switch":true,"notify":false,"route_log":false}`)
+	got := do("GET", "/api/settings", "")
+	for _, want := range []string{`"mode":"global"`, `"kill_switch":true`, `"notify":false`, `"route_log":false`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("в настройках нет %s: %s", want, got)
+		}
+	}
+	if st := do("GET", "/api/state", ""); !strings.Contains(st, `"mode":"global"`) {
+		t.Errorf("режим не попал в состояние: %s", st)
+	}
+	do("PUT", "/api/settings", `{"mode":"абракадабра"}`)
+	if got := do("GET", "/api/settings", ""); !strings.Contains(got, `"mode":"rules"`) {
+		t.Errorf("неизвестный режим должен превращаться в rules: %s", got)
+	}
+	// журнал маршрутов и пинг серверов отвечают (пусто, но без ошибок)
+	if r := do("GET", "/api/routes", ""); !strings.Contains(r, `"items"`) {
+		t.Errorf("/api/routes: %s", r)
+	}
+	if r := do("POST", "/api/ping", "{}"); !strings.HasPrefix(strings.TrimSpace(r), "{") {
+		t.Errorf("/api/ping: %s", r)
+	}
+	if r := do("POST", "/api/routes/clear", "{}"); !strings.Contains(r, "ok") {
+		t.Errorf("/api/routes/clear: %s", r)
+	}
+}

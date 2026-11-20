@@ -39,6 +39,15 @@ type Params struct {
 	// (настройки BypassRU, BypassDomains, IPv6Block, BlockQUIC тогда не используются).
 	Rules *rules.Compiled
 
+	// Mode: "" или "rules" — маршрутизация по правилам; "global" — всё через VPN (кроме локальной сети);
+	// "direct" — всё напрямую (туннель поднят, но весь трафик выходит мимо сервера).
+	Mode string
+	// KillSwitch — фильтры Windows (WFP) в Xray: пока он работает, трафик других программ выходит только через TUN.
+	KillSwitch bool
+	// RouteLog — Xray пишет уровень info: из его строк «taking detour» собирается журнал маршрутов
+	// (в файл журнала Xray попадают только строки нужного уровня, см. guard).
+	RouteLog bool
+
 	// UDPMode: "" или "native" — UDP как есть (при flow=xtls-rprx-vision Xray сам использует XUDP);
 	// "xudp" — принудительно включить XUDP (mux только для UDP): полноконусный NAT для STUN/звонков.
 	UDPMode string
@@ -58,6 +67,9 @@ func Build(p Params) ([]byte, error) {
 	if level == "" {
 		level = "warning"
 	}
+	if p.RouteLog && (level == "warning" || level == "error") {
+		level = "info"
+	}
 	outbounds := []any{
 		out,
 		map[string]any{"tag": "direct", "protocol": "freedom"},
@@ -72,7 +84,7 @@ func Build(p Params) ([]byte, error) {
 			"rules":          routingRules(p),
 		},
 	}
-	if p.Rules != nil {
+	if p.useRules() {
 		if p.Rules.DNSHijack {
 			cfg["outbounds"] = append(outbounds, map[string]any{"tag": rules.TagDNSOut, "protocol": "dns"})
 		}
@@ -102,7 +114,11 @@ func tunInbound(p Params) map[string]any {
 		"autoSystemRoutingTable": routes,
 		"autoOutboundsInterface": "auto",
 	}
-	if p.BlockDNSLeak {
+	switch {
+	case p.KillSwitch:
+		// всё, кроме локальной сети, выходит только через TUN; включает защиту DNS
+		settings["autoSystemWfpBlockLeak"] = []string{"allexceptlan"}
+	case p.BlockDNSLeak:
 		settings["autoSystemWfpBlockLeak"] = []string{"dns", "misconfigtun"}
 	}
 	return map[string]any{
@@ -117,7 +133,25 @@ func tunInbound(p Params) map[string]any {
 	}
 }
 
+// useRules — маршрутизацию задают правила из конфига (режим «по правилам»).
+func (p Params) useRules() bool { return p.Rules != nil && (p.Mode == "" || p.Mode == "rules") }
+
 func routingRules(p Params) []any {
+	switch p.Mode {
+	case "global", "direct":
+		final := "proxy"
+		if p.Mode == "direct" {
+			final = "direct"
+		}
+		r := []any{map[string]any{"type": "field", "ip": []string{"geoip:private"}, "outboundTag": "direct"}}
+		if p.IPv6Block && p.Mode == "global" {
+			r = append(r, map[string]any{"type": "field", "ip": []string{"::/0"}, "outboundTag": "block"})
+		}
+		if p.BlockQUIC && p.Mode == "global" {
+			r = append(r, map[string]any{"type": "field", "network": "udp", "port": "443", "outboundTag": "block"})
+		}
+		return append(r, map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": final})
+	}
 	if p.Rules != nil {
 		out := make([]any, len(p.Rules.Rules))
 		for i, r := range p.Rules.Rules {

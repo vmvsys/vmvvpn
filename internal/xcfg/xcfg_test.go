@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"vmvvpn/internal/rules"
 
 	"vmvvpn/internal/sub"
 )
@@ -222,5 +223,63 @@ func TestNoIPv6InTunWhenUnusable(t *testing.T) {
 	}
 	if gw := st["gateway"].([]any); len(gw) != 1 {
 		t.Fatalf("у TUN не должно быть IPv6-шлюза: %v", gw)
+	}
+}
+
+func finalTag(m map[string]any) string {
+	rs := m["routing"].(map[string]any)["rules"].([]any)
+	return rs[len(rs)-1].(map[string]any)["outboundTag"].(string)
+}
+
+func TestModes(t *testing.T) {
+	comp := &rules.Compiled{Rules: []map[string]any{{"type": "field", "domain": []string{"domain:ru"}, "outboundTag": "direct"},
+		{"type": "field", "network": "tcp,udp", "outboundTag": "proxy"}}, DNSHijack: true, DNS: map[string]any{"servers": []string{"1.1.1.1"}}}
+	p := base(t)
+	p.Rules = comp
+	// по правилам: правила из конфига и DNS-модуль
+	m := build(t, p)
+	if _, ok := m["dns"]; !ok || len(m["routing"].(map[string]any)["rules"].([]any)) != 2 {
+		t.Fatalf("в режиме «по правилам» должны действовать правила и DNS конфига: %v", m["routing"])
+	}
+	// всё через VPN
+	p.Mode = "global"
+	m = build(t, p)
+	if finalTag(m) != "proxy" {
+		t.Fatalf("global: итог %s", finalTag(m))
+	}
+	if _, ok := m["dns"]; ok {
+		t.Fatal("в режиме global правила конфига (и их DNS) не применяются")
+	}
+	raw, _ := json.Marshal(m["routing"])
+	if strings.Contains(string(raw), "domain:ru") || !strings.Contains(string(raw), "geoip:private") {
+		t.Fatalf("global: лишние правила или нет частных адресов: %s", raw)
+	}
+	// всё напрямую
+	p.Mode = "direct"
+	if got := finalTag(build(t, p)); got != "direct" {
+		t.Fatalf("direct: итог %s", got)
+	}
+}
+
+func TestKillSwitchAndRouteLog(t *testing.T) {
+	p := base(t)
+	st := inbound(build(t, p))["settings"].(map[string]any)
+	if _, ok := st["autoSystemWfpBlockLeak"]; ok {
+		t.Fatal("Kill Switch по умолчанию выключен")
+	}
+	p.KillSwitch = true
+	st = inbound(build(t, p))["settings"].(map[string]any)
+	if v, _ := st["autoSystemWfpBlockLeak"].([]any); len(v) != 1 || v[0] != "allexceptlan" {
+		t.Fatalf("Kill Switch: %v", st["autoSystemWfpBlockLeak"])
+	}
+	// журнал маршрутов: Xray пишет уровень info (шум отфильтровывает служба)
+	p = base(t)
+	p.LogLevel, p.RouteLog = "warning", true
+	if lv := build(t, p)["log"].(map[string]any)["loglevel"]; lv != "info" {
+		t.Fatalf("уровень лога при RouteLog: %v", lv)
+	}
+	p.LogLevel, p.RouteLog = "debug", true
+	if lv := build(t, p)["log"].(map[string]any)["loglevel"]; lv != "debug" {
+		t.Fatalf("debug не должен понижаться: %v", lv)
 	}
 }

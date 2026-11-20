@@ -44,6 +44,13 @@ type State struct {
 	GeoUpdated   time.Time    `json:"geo_updated"` // когда базы geoip/geosite менялись в последний раз
 	GeoChecked   time.Time    `json:"geo_checked"`
 	GeoError     string       `json:"geo_error,omitempty"`
+	Mode         string       `json:"mode"`      // rules | global | direct
+	Notify       bool         `json:"notify"`    // показывать уведомления Windows
+	StatsOK      bool         `json:"stats_ok"`  // есть счётчики трафика адаптера туннеля
+	RxBytes      uint64       `json:"rx_bytes"`  // получено за сеанс, байт
+	TxBytes      uint64       `json:"tx_bytes"`  // отправлено за сеанс, байт
+	RxSpeed      uint64       `json:"rx_speed"`  // скорость загрузки, байт/с
+	TxSpeed      uint64       `json:"tx_speed"`  // скорость отправки, байт/с
 	IPv6Mode     string       `json:"ipv6_mode"` // allow | block (выбрано в настройках) | block-auto (нет рабочего IPv6)
 	ExitIP       string       `json:"exit_ip"`   // внешний IP-адрес, который видят сайты через туннель
 	PingMS       int          `json:"ping_ms"`   // пинг до VPN-сервера, мс (0 — ещё не измерен, -1 — нет ответа)

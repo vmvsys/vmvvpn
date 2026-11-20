@@ -30,6 +30,9 @@ type Backend interface {
 	RefreshNow(ctx context.Context) guard.RefreshResult
 	LogTail(name string, n int) []string
 	ExplainTarget(ctx context.Context, input string) (rules.Explanation, error)
+	RouteJournal(limit int) []guard.RouteEntry
+	ClearRouteJournal()
+	PingServers(ctx context.Context) map[string]int
 }
 
 // SettingsView — настройки, которые видит и меняет окно.
@@ -42,6 +45,10 @@ type SettingsView struct {
 	UDPMode             string `json:"udp_mode"`
 	BlockQUIC           bool   `json:"block_quic"`
 	IPv6                string `json:"ipv6"`
+	Mode                string `json:"mode"`
+	KillSwitch          bool   `json:"kill_switch"`
+	Notify              bool   `json:"notify"`
+	RouteLog            bool   `json:"route_log"`
 }
 
 func viewOf(s settings.Settings) SettingsView {
@@ -49,6 +56,7 @@ func viewOf(s settings.Settings) SettingsView {
 		SubscriptionURL: s.SubscriptionURL, RulesURL: s.RulesURL,
 		RefreshMinutes: s.RefreshMinutes, RulesRefreshMinutes: s.RulesRefreshMinutes,
 		PreferredServer: s.PreferredServer, UDPMode: s.UDPMode, BlockQUIC: s.BlockQUIC, IPv6: s.IPv6,
+		Mode: s.Mode, KillSwitch: s.KillSwitch, Notify: s.Notify, RouteLog: s.RouteLog,
 	}
 }
 
@@ -62,6 +70,10 @@ type settingsPatch struct {
 	UDPMode             *string `json:"udp_mode"`
 	BlockQUIC           *bool   `json:"block_quic"`
 	IPv6                *string `json:"ipv6"`
+	Mode                *string `json:"mode"`
+	KillSwitch          *bool   `json:"kill_switch"`
+	Notify              *bool   `json:"notify"`
+	RouteLog            *bool   `json:"route_log"`
 }
 
 // CheckResult — результат проверки ссылки «на месте».
@@ -117,6 +129,18 @@ func Handler(b Backend, version string) http.Handler {
 		}
 		if p.IPv6 != nil {
 			s.IPv6 = *p.IPv6
+		}
+		if p.Mode != nil {
+			s.Mode = *p.Mode
+		}
+		if p.KillSwitch != nil {
+			s.KillSwitch = *p.KillSwitch
+		}
+		if p.Notify != nil {
+			s.Notify = *p.Notify
+		}
+		if p.RouteLog != nil {
+			s.RouteLog = *p.RouteLog
 		}
 		if err := b.SaveSettings(s); err != nil {
 			fail(w, 400, err.Error())
@@ -176,6 +200,25 @@ func Handler(b Backend, version string) http.Handler {
 			Text    string `json:"text"`
 			Outcome string `json:"outcome"` // proxy | direct | block
 		}{ex, ex.Text(), ex.Results[0].Xray.Outbound})
+	})
+	mux.HandleFunc("GET /routes", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if n <= 0 || n > 1500 {
+			n = 300
+		}
+		jsonOut(w, 200, struct {
+			Enabled bool               `json:"enabled"`
+			Items   []guard.RouteEntry `json:"items"`
+		}{b.Settings().RouteLog, b.RouteJournal(n)})
+	})
+	mux.HandleFunc("POST /routes/clear", func(w http.ResponseWriter, r *http.Request) {
+		b.ClearRouteJournal()
+		jsonOut(w, 200, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /ping", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		jsonOut(w, 200, b.PingServers(ctx))
 	})
 	mux.HandleFunc("GET /rules", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, b.Snapshot().Rules) })
 	mux.HandleFunc("GET /log", func(w http.ResponseWriter, r *http.Request) {
