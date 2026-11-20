@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"vmvvpn/internal/netfetch"
+	"vmvvpn/internal/rules"
 	"vmvvpn/internal/settings"
 )
 
@@ -39,7 +40,7 @@ func (g *Guard) SaveSettings(s settings.Settings) error {
 		g.logf("settings.json после записи не совпал с отправленным (ошибка чтения: %v)", err)
 		return errors.New("настройки записаны, но не читаются обратно (проверьте права на папку %ProgramData%\\VMVVPN)")
 	}
-	g.logf("настройки сохранены: подписка %s, правила %s", yesNo(s.SubscriptionURL != ""), yesNo(s.RulesURL != ""))
+	g.logf("настройки сохранены: ссылка на подписку: %s, на правила: %s", yesNo(s.SubscriptionURL != ""), yesNo(s.RulesURL != ""))
 	g.cur.Store(s)
 	g.update(func(st *State) {
 		st.Enabled, st.PreferredSrv = s.Enabled, s.PreferredServer
@@ -113,7 +114,28 @@ func (g *Guard) LogTail(n int) []string {
 
 func yesNo(b bool) string {
 	if b {
-		return "указана"
+		return "да"
 	}
-	return "не указана"
+	return "нет"
+}
+
+// ExplainTarget показывает, как пойдёт трафик к домену или IP по действующим правилам (и по строкам конфига).
+func (g *Guard) ExplainTarget(ctx context.Context, input string) (rules.Explanation, error) {
+	t, err := rules.ParseTarget(input)
+	if err != nil {
+		return rules.Explanation{}, err
+	}
+	c := g.rules.Active()
+	if c == nil {
+		if g.loadSettings().RulesURL == "" {
+			return rules.Explanation{}, errors.New("ссылка на правила не указана: весь трафик идёт через VPN, кроме локальной сети")
+		}
+		return rules.Explanation{}, errors.New("правила ещё не загружены: нажмите «Обновить сейчас» и повторите")
+	}
+	resolveErr := t.Resolve(ctx)
+	ex := c.Explain(t, rules.LoadGeoIP(filepath.Join(g.assetDir(), "geoip.dat")))
+	if resolveErr != nil {
+		ex.Notes = append([]string{"DNS не определил адрес: " + resolveErr.Error()}, ex.Notes...)
+	}
+	return ex, nil
 }

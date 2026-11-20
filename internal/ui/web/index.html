@@ -29,6 +29,8 @@
 
     <dl class="facts">
       <div class="card fact"><dt>Сервер</dt><dd id="f-server">—</dd></div>
+      <div class="card fact" id="row-ip" hidden><dt>Ваш IP через VPN</dt><dd id="f-ip">—</dd></div>
+      <div class="card fact" id="row-ping" hidden><dt>Пинг до сервера</dt><dd id="f-ping">—</dd></div>
       <div class="card fact"><dt>Обновлено</dt><dd id="f-updated">—</dd></div>
     </dl>
     <div class="card notice warn" id="udp-warn" hidden>
@@ -61,9 +63,12 @@
         <p class="verdict" id="sub-verdict" aria-live="polite"></p>
       </div>
       <div class="field">
-        <label class="lbl" for="rules-url">Правила <small>— конфиг Shadowrocket, необязательно</small></label>
+        <div class="lblrow">
+          <label class="lbl" for="rules-url">Правила <small>— необязательно</small></label>
+          <button class="btn quiet tiny" id="explain-open" type="button">Проверить сайт</button>
+        </div>
         <div class="inline">
-          <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
+          <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="ссылка на конфиг Shadowrocket">
           <button class="btn" id="rules-paste" type="button">Вставить</button>
         </div>
         <p class="verdict" id="rules-verdict" aria-live="polite"></p>
@@ -131,6 +136,18 @@
   <div class="dlg-foot">
     <button class="btn small" id="log-refresh" type="button">Обновить</button>
     <button class="btn small" id="log-copy" type="button">Скопировать</button>
+  </div>
+</dialog>
+<dialog id="rule-dlg" aria-labelledby="rule-title">
+  <div class="dlg-head"><h2 id="rule-title">Куда пойдёт сайт?</h2><button class="btn quiet small" id="rule-close" type="button">Закрыть</button></div>
+  <div class="dlg-body">
+    <p class="hint">Введите домен или IP-адрес — программа покажет, пойдёт ли он через VPN, напрямую или будет заблокирован, и по какой строке конфига.</p>
+    <div class="inline">
+      <input class="input" id="rule-input" type="text" autocomplete="off" spellcheck="false" placeholder="например, yandex.ru или 77.88.55.88">
+      <button class="btn primary" id="rule-go" type="button">Проверить</button>
+    </div>
+    <p class="verdict-big" id="rule-verdict" aria-live="polite" hidden></p>
+    <pre class="rule-text" id="rule-text" hidden></pre>
   </div>
 </dialog>
 <script src="app.js"></script>

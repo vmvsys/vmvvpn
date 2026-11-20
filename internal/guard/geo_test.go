@@ -3,6 +3,7 @@ package guard
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,5 +75,39 @@ func TestGeoAutoUpdate(t *testing.T) {
 	}
 	if g.assetDir() != inst {
 		t.Fatal("испорченные базы должны игнорироваться")
+	}
+}
+
+func TestPingServerAndExitIP(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	rtt, ok := pingServer(t.Context(), ln.Addr().String())
+	if !ok || rtt <= 0 || rtt > time.Second {
+		t.Fatalf("пинг до локального сервера: %v %v", rtt, ok)
+	}
+	if _, ok := pingServer(t.Context(), "127.0.0.1:1"); ok {
+		t.Fatal("закрытый порт не должен давать пинг")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("203.0.113.9\n")) }))
+	defer srv.Close()
+	old := ExitIPURLs
+	ExitIPURLs = []string{srv.URL}
+	defer func() { ExitIPURLs = old }()
+	ip, ok := exitIPHTTP(t.Context())
+	if !ok || ip.String() != "203.0.113.9" {
+		t.Fatalf("внешний IP: %v %v", ip, ok)
 	}
 }

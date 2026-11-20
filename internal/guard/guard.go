@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,6 +57,9 @@ type Guard struct {
 	curK  atomic.Value // string, ключ сервера текущей сессии
 	rules *rules.Manager
 	ref   refresher
+
+	testedMu sync.Mutex
+	tested   map[string]bool // отпечатки конфигов, уже проверенных `xray run -test`
 
 	geoMu sync.Mutex
 	geo   map[string]bool // коды стран из geoip.dat (nil — ещё не загружены)
@@ -224,6 +228,7 @@ func (g *Guard) Run(ctx context.Context) {
 		if !s.Enabled {
 			g.update(func(st *State) {
 				st.Phase, st.Running, st.Healthy, st.PID, st.Attempts, st.LastError = PhaseOff, false, false, 0, 0, ""
+				st.ExitIP, st.PingMS = "", 0
 			})
 			g.idle(ctx)
 			continue
@@ -260,7 +265,7 @@ func (g *Guard) Run(ctx context.Context) {
 		g.update(func(st *State) { st.Phase = PhaseConnecting })
 		res := g.session(ctx, s, srv)
 		g.curK.Store("")
-		g.update(func(st *State) { st.Running = false; st.Healthy = false; st.PID = 0 })
+		g.update(func(st *State) { st.Running = false; st.Healthy = false; st.PID = 0; st.ExitIP, st.PingMS = "", 0 })
 
 		switch res.reason {
 		case endCtx:
@@ -430,15 +435,25 @@ func (g *Guard) prepareConfigOnce(ctx context.Context, s settings.Settings, srv 
 		if err := settings.WriteFileAtomic(path, data, 0o600); err != nil {
 			return "", "", err
 		}
-		out, err := g.testConfig(ctx, path)
-		if err == nil {
+		sum := sha256.Sum256(data)
+		key := hex.EncodeToString(sum[:8])
+		var out string
+		var terr error
+		if !g.configTested(key) { // тот же конфиг уже проверялся: повторная проверка (на большом списке правил — секунды) не нужна
+			t0 := time.Now()
+			out, terr = g.testConfig(ctx, path)
+			if terr == nil {
+				g.markTested(key)
+				g.logf("конфиг проверен Xray за %s", time.Since(t0).Round(100*time.Millisecond))
+			}
+		}
+		if terr == nil {
 			if noGeo {
 				g.logf("предупреждение: geoip.dat не читается, правило geoip:ru отключено")
 			}
-			sum := sha256.Sum256(data)
-			return path, hex.EncodeToString(sum[:8]), nil
+			return path, key, nil
 		}
-		lastErr = fmt.Errorf("проверка конфига: %v: %s", err, tail(out, 400))
+		lastErr = fmt.Errorf("проверка конфига: %v: %s", terr, tail(out, 400))
 	}
 	return "", "", lastErr
 }
@@ -539,7 +554,7 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 	}
 	g.curK.Store(srv.Key())
 
-	g.logf("конфиг Xray подготовлен (отпечаток %s, правил маршрутизации: %d)", cfgKey, g.activeRuleCount(activeRules))
+	g.logf("конфиг Xray подготовлен за %s (отпечаток %s, правил маршрутизации: %d)", time.Since(start).Round(100*time.Millisecond), cfgKey, g.activeRuleCount(activeRules))
 	netBase := netSignature()
 
 	lf := openAppend(filepath.Join(g.opt.DataDir, "logs", "xray.log"), 5<<20)
@@ -560,10 +575,14 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 	g.logf("запущен Xray (pid %d): %s → %s", cmd.Process.Pid, srv.String(), connect)
 	g.update(func(st *State) {
 		st.Running, st.Healthy, st.UDP = true, false, ""
+		st.ExitIP, st.PingMS = "", 0
 		st.Phase = PhaseConnecting
 		st.Server, st.Address = srv.Remark, fmt.Sprintf("%s:%d", srv.Address, srv.Port)
 		st.PID, st.Since, st.LastError = cmd.Process.Pid, time.Now(), ""
 	})
+	sctx, endSession := context.WithCancel(ctx)
+	defer endSession()
+	g.spawn(func() { g.pingLoop(sctx, net.JoinHostPort(connect, strconv.Itoa(srv.Port))) })
 	stop := func() {
 		_ = cmd.Process.Kill()
 		select {
@@ -605,13 +624,24 @@ func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server
 				state = "ok"
 			}
 			prev := g.Snapshot().UDP
-			g.update(func(st *State) { st.UDP = state })
-			if prev != state {
-				if ok {
-					g.logf("UDP через туннель работает (STUN: внешний адрес %s)", ip)
-				} else {
-					g.logf("предупреждение: UDP через туннель не прошёл (STUN недоступен)")
+			prevIP := g.Snapshot().ExitIP
+			if !ok { // UDP не прошёл — внешний адрес узнаём по HTTPS
+				ip, _ = exitIPHTTP(ctx)
+			}
+			g.update(func(st *State) {
+				st.UDP = state
+				if ip != nil {
+					st.ExitIP = ip.String()
 				}
+			})
+			switch {
+			case prev != state && ok:
+				g.logf("UDP через туннель работает (STUN: внешний адрес %s)", ip)
+			case prev != state:
+				g.logf("предупреждение: UDP через туннель не прошёл (STUN недоступен)")
+			}
+			if ip != nil && ip.String() != prevIP && !(ok && prev != state) {
+				g.logf("внешний IP через туннель: %s", ip)
 			}
 		})
 	}
@@ -801,4 +831,50 @@ func (g *Guard) reloadGeo() {
 	g.geoMu.Lock()
 	g.geo = nil
 	g.geoMu.Unlock()
+	g.testedMu.Lock()
+	g.tested = nil // новые базы — конфиги нужно проверить заново
+	g.testedMu.Unlock()
+}
+
+func (g *Guard) configTested(key string) bool {
+	g.testedMu.Lock()
+	defer g.testedMu.Unlock()
+	return g.tested[key]
+}
+
+func (g *Guard) markTested(key string) {
+	g.testedMu.Lock()
+	defer g.testedMu.Unlock()
+	if g.tested == nil {
+		g.tested = map[string]bool{}
+	}
+	if len(g.tested) > 32 {
+		g.tested = map[string]bool{}
+	}
+	g.tested[key] = true
+}
+
+// pingLoop раз в 10 секунд измеряет пинг до VPN-сервера, пока жива сессия.
+func (g *Guard) pingLoop(ctx context.Context, addr string) {
+	wait := 2 * time.Second
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = 10 * time.Second
+		rtt, ok := pingServer(ctx, addr)
+		if ctx.Err() != nil {
+			return
+		}
+		ms := -1
+		if ok {
+			ms = int(rtt.Milliseconds())
+			if ms < 1 {
+				ms = 1
+			}
+		}
+		g.update(func(st *State) { st.PingMS = ms })
+	}
 }

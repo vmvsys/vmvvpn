@@ -5,9 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
+
+	"vmvvpn/internal/netfetch"
 )
 
 // probeURLs — адреса проверки туннеля по TCP. Достаточно ответа от любого.
@@ -142,4 +146,63 @@ func udpCheck(ctx context.Context) (net.IP, bool) {
 		}
 	}
 	return nil, false
+}
+
+// ExitIPURLs — сервисы, которые возвращают внешний IP обычным текстом (запасной путь, если UDP/STUN не прошёл).
+var ExitIPURLs = []string{"https://api.ipify.org", "https://icanhazip.com", "https://ifconfig.me/ip"}
+
+// exitIPHTTP узнаёт внешний адрес по HTTPS (трафик идёт обычным путём, то есть через туннель, как и у приложений).
+func exitIPHTTP(ctx context.Context) (net.IP, bool) {
+	for _, u := range ExitIPURLs {
+		rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		req, err := http.NewRequestWithContext(rctx, "GET", u, nil)
+		if err != nil {
+			cancel()
+			continue
+		}
+		req.Header.Set("User-Agent", "VMVVPN/1.0")
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 128))
+			resp.Body.Close()
+			if ip := net.ParseIP(strings.TrimSpace(string(b))); ip != nil && resp.StatusCode == 200 {
+				cancel()
+				return ip, true
+			}
+		}
+		cancel()
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, false
+}
+
+// pingServer измеряет время установки TCP-соединения с VPN-сервером в обход туннеля (лучшее из трёх попыток).
+func pingServer(ctx context.Context, addr string) (time.Duration, bool) {
+	best := time.Duration(0)
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		c, err := netfetch.DialDirect(dctx, "tcp", addr)
+		cancel()
+		if err == nil {
+			rtt := time.Since(start)
+			c.Close()
+			if best == 0 || rtt < best {
+				best = rtt
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if best == 0 {
+		return 0, false
+	}
+	if best < time.Millisecond {
+		best = time.Millisecond
+	}
+	return best, true
 }

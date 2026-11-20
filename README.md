@@ -68,6 +68,16 @@ vmvvpn.exe run                    запуск в окне консоли без
 Просмотр оформления без Windows: `go run ./cmd/vmvvpn ui --mock`, затем открыть выведенную ссылку.
 Параметры страницы: `state=on|off|connecting|retry|error|unconfigured|udpfail`, `theme=dark|light`, `view=settings`.
 
+## Проверка правил
+
+В окне: Настройки → «Проверить сайт». В командной строке:
+
+```
+vmvvpn rules test https://example.com/proxy.conf yandex.ru 77.88.55.88 vk.com=87.240.137.164
+```
+
+Показывает, пойдёт ли домен или IP через VPN, напрямую или будет заблокирован, номер правила Xray и строку конфига.
+
 ## Где что лежит
 
 | Что | Где |

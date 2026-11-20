@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,10 @@ import (
 	"vmvvpn/internal/xcfg"
 )
 
-const rulesUsage = `Использование: vmvvpn rules check [--all] [--json] [--test] <файл|URL>
+const rulesUsage = `Использование: vmvvpn rules test <файл|URL> <домен|IP|домен=IP>...
+  Показывает, куда пойдёт трафик к домену или IP по правилам конфига и по какой строке.
+
+Использование: vmvvpn rules check [--all] [--json] [--test] <файл|URL>
 
   Показывает, что применится из конфига Shadowrocket, что пропущено (с номерами строк)
   и сгенерированный блок routing для Xray.
@@ -27,9 +31,12 @@ const rulesUsage = `Использование: vmvvpn rules check [--all] [--js
 `
 
 func cmdRules(args []string) error {
+	if len(args) > 0 && args[0] == "test" {
+		return cmdRulesTest(args[1:])
+	}
 	if len(args) == 0 || args[0] != "check" {
 		fmt.Print(rulesUsage)
-		return fmt.Errorf("нужна подкоманда check")
+		return fmt.Errorf("нужна подкоманда check или test")
 	}
 	fs := flag.NewFlagSet("rules check", flag.ContinueOnError)
 	all := fs.Bool("all", false, "показать все замечания")
@@ -180,6 +187,62 @@ func xrayTestRules(ctx context.Context, c *rules.Compiled) error {
 	fmt.Printf("\n=== xray run -test (%s, %d КБ конфиг, %s) ===\n%s\n", bin, len(data)/1024, time.Since(start).Round(time.Millisecond), strings.TrimSpace(string(outb)))
 	if err != nil {
 		return fmt.Errorf("Xray отклонил конфиг: %w", err)
+	}
+	return nil
+}
+
+// loadRules читает конфиг (файл или ссылка), скачивает списки и компилирует правила так же, как служба.
+func loadRules(ctx context.Context, src string) (*rules.Compiled, error) {
+	var text []byte
+	var err error
+	if strings.HasPrefix(strings.ToLower(src), "http://") || strings.HasPrefix(strings.ToLower(src), "https://") {
+		text, err = netfetch.Get(ctx, src, netfetch.Options{MaxBytes: 16 << 20})
+		if err != nil {
+			return nil, fmt.Errorf("не удалось скачать конфиг: %w", err)
+		}
+	} else if text, err = os.ReadFile(src); err != nil {
+		return nil, err
+	}
+	fetch := rules.FetcherFunc(func(ctx context.Context, url string) ([]byte, bool, error) {
+		b, err := netfetch.Get(ctx, url, netfetch.Options{MaxBytes: 16 << 20})
+		return b, false, err
+	})
+	opt := rules.Options{IPv6Block: true, BlockQUIC: true, FallbackDNS: []string{"1.1.1.1", "8.8.8.8"}}
+	if codes, err := rules.LoadGeoIPCodes(filepath.Join(installDir(), "geoip.dat")); err == nil {
+		opt.GeoIPKnown = func(c string) bool { return codes[c] }
+	}
+	return rules.Build(ctx, string(text), fetch, opt)
+}
+
+func cmdRulesTest(args []string) error {
+	if len(args) < 2 {
+		fmt.Print(rulesUsage)
+		return fmt.Errorf("укажите конфиг и хотя бы один домен или IP")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	c, err := loadRules(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	geo := rules.LoadGeoIP(filepath.Join(installDir(), "geoip.dat"))
+	for _, in := range args[1:] {
+		in, forced, _ := strings.Cut(in, "=") // домен=IP: проверить с заданным адресом, не спрашивая DNS
+		t, err := rules.ParseTarget(in)
+		if err != nil {
+			fmt.Printf("%s: %v\n\n", in, err)
+			continue
+		}
+		if ip, perr := netip.ParseAddr(forced); perr == nil {
+			t.IPs = []netip.Addr{ip}
+		}
+		resolveErr := t.Resolve(ctx)
+		ex := c.Explain(t, geo)
+		if resolveErr != nil {
+			ex.Notes = append([]string{"DNS не определил адрес: " + resolveErr.Error()}, ex.Notes...)
+		}
+		fmt.Println(ex.Text())
+		fmt.Println("────────")
 	}
 	return nil
 }

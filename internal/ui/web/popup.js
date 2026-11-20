@@ -38,6 +38,10 @@
   function closeSelf() { if (window.vmvvpnClose) window.vmvvpnClose(); }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSelf(); });
 
-  VM.loadEnv().then(() => { tick(); setInterval(tick, 1500); });
+  // Окно живёт скрытым постоянно: пока оно не на экране, состояние не опрашиваем.
+  // При показе обновляемся сразу (хозяин окна вызывает vmvvpnRefresh, а браузер шлёт visibilitychange).
+  window.vmvvpnRefresh = tick;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  VM.loadEnv().then(() => { tick(); setInterval(() => { if (!document.hidden) tick(); }, 1500); });
   if (VM.q.get('state')) { /* макет: состояние задаёт заглушка по параметру state */ }
 })();

@@ -44,6 +44,8 @@ type State struct {
 	GeoUpdated   time.Time    `json:"geo_updated"` // когда базы geoip/geosite менялись в последний раз
 	GeoChecked   time.Time    `json:"geo_checked"`
 	GeoError     string       `json:"geo_error,omitempty"`
+	ExitIP       string       `json:"exit_ip"` // внешний IP-адрес, который видят сайты через туннель
+	PingMS       int          `json:"ping_ms"` // пинг до VPN-сервера, мс (0 — ещё не измерен, -1 — нет ответа)
 }
 
 func (g *Guard) update(f func(st *State)) {

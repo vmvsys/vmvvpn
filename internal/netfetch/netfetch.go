@@ -206,3 +206,12 @@ func dialers() []func(ctx context.Context, network, addr string) (net.Conn, erro
 	}
 	return []func(ctx context.Context, network, addr string) (net.Conn, error){plain}
 }
+
+// DialDirect соединяется в обход туннеля (через физический адаптер); где такого пути нет — обычное соединение.
+// Нужно, например, чтобы измерить пинг до VPN-сервера, а не до сервера «через самого себя».
+func DialDirect(ctx context.Context, network, addr string) (net.Conn, error) {
+	if d := directDialer(); d != nil {
+		return d(ctx, network, addr)
+	}
+	return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, addr)
+}

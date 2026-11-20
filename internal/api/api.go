@@ -29,6 +29,7 @@ type Backend interface {
 	SetEnabled(on bool) error
 	RefreshNow(ctx context.Context) guard.RefreshResult
 	LogTail(n int) []string
+	ExplainTarget(ctx context.Context, input string) (rules.Explanation, error)
 }
 
 // SettingsView — настройки, которые видит и меняет окно.
@@ -94,10 +95,10 @@ func Handler(b Backend, version string) http.Handler {
 		}
 		s := b.Settings()
 		if p.SubscriptionURL != nil {
-			s.SubscriptionURL = strings.TrimSpace(*p.SubscriptionURL)
+			s.SubscriptionURL = settings.NormalizeURL(*p.SubscriptionURL)
 		}
 		if p.RulesURL != nil {
-			s.RulesURL = strings.TrimSpace(*p.RulesURL)
+			s.RulesURL = settings.NormalizeURL(*p.RulesURL)
 		}
 		if p.RefreshMinutes != nil {
 			s.RefreshMinutes = *p.RefreshMinutes
@@ -155,6 +156,27 @@ func Handler(b Backend, version string) http.Handler {
 		defer cancel()
 		jsonOut(w, 200, CheckURL(ctx, req.Kind, req.URL))
 	})
+	mux.HandleFunc("POST /explain", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input string `json:"input"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
+			fail(w, 400, "не удалось разобрать запрос")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		ex, err := b.ExplainTarget(ctx, req.Input)
+		if err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+		jsonOut(w, 200, struct {
+			rules.Explanation
+			Text    string `json:"text"`
+			Outcome string `json:"outcome"` // proxy | direct | block
+		}{ex, ex.Text(), ex.Results[0].Xray.Outbound})
+	})
 	mux.HandleFunc("GET /rules", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, b.Snapshot().Rules) })
 	mux.HandleFunc("GET /log", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("lines"))
@@ -170,7 +192,7 @@ func Handler(b Backend, version string) http.Handler {
 
 // CheckURL проверяет ссылку и объясняет результат по-русски. Секретная часть ссылки в ответ не попадает.
 func CheckURL(ctx context.Context, kind, url string) CheckResult {
-	url = strings.TrimSpace(url)
+	url = settings.NormalizeURL(url)
 	if url == "" {
 		return CheckResult{OK: true, Message: "Ссылка не указана"}
 	}

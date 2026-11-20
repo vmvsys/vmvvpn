@@ -62,11 +62,15 @@ func (w *rotWriter) Write(p []byte) (int, error) {
 // urlRe находит ссылки с путём или параметрами: в них обычно секретный токен.
 var urlRe = regexp.MustCompile(`(?i)(https?://[^/\s"'<>]+)/[^\s"'<>]*`)
 
+// emailRe находит адреса электронной почты (в названиях серверов): журналом удобно делиться, почта в нём не нужна.
+var emailRe = regexp.MustCompile(`([\w.+-]{0,2})[\w.+-]*@([\w-]+(?:\.[\w-]+)+)`)
+
 // redactWriter — страховка: что бы ни попало в журнал, пути и токены в ссылках заменяются на «…».
 type redactWriter struct{ w io.Writer }
 
 func (r redactWriter) Write(p []byte) (int, error) {
 	clean := urlRe.ReplaceAll(p, []byte("$1/…"))
+	clean = emailRe.ReplaceAll(clean, []byte("$1***@$2")) // названия серверов в подписках иногда содержат адрес почты
 	if _, err := r.w.Write(clean); err != nil {
 		return 0, err
 	}

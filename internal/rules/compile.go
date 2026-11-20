@@ -42,6 +42,12 @@ type Compiled struct {
 	Final     string           `json:"final"`
 	Hash      string           `json:"hash"`
 	Report    Report           `json:"-"`
+
+	// Для проверки правил (Explain): сколько служебных правил стоит перед пользовательскими и исходные данные.
+	Pre     int `json:"-"`
+	src     *Config
+	srcSets map[string]*Set
+	opt     Options
 }
 
 // cond — одно условие Xray (поля внутри правила соединяются по И, значения внутри поля — по ИЛИ).
@@ -148,6 +154,7 @@ func Compile(cfg *Config, sets map[string]*Set, opt Options) (*Compiled, error) 
 
 	gen := c.general()
 	pre := c.preRules(gen)
+	preN := len(pre)
 
 	// пользовательские правила — строго по порядку
 	c.final = TagProxy
@@ -177,7 +184,8 @@ func Compile(cfg *Config, sets map[string]*Set, opt Options) (*Compiled, error) 
 	rules := append(pre, c.flush()...)
 	rules = append(rules, map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": c.final})
 
-	res := &Compiled{Rules: rules, DNSHijack: gen.hijack, IPv6Block: gen.ipv6Block, BlockQUIC: gen.blockQUIC, Final: c.final}
+	res := &Compiled{Rules: rules, DNSHijack: gen.hijack, IPv6Block: gen.ipv6Block, BlockQUIC: gen.blockQUIC, Final: c.final,
+		Pre: preN, src: cfg, srcSets: sets, opt: opt}
 	res.DNS = gen.dns
 	for ref, s := range sets {
 		_ = ref
@@ -550,7 +558,14 @@ func (c *compiler) general() generalResult {
 		}
 		switch key {
 		case "ipv6":
-			g.ipv6Block = !boolTrue[strings.ToLower(kv.Value)]
+			// Настройка VMVVPN «Отключить IPv6» сильнее конфига: в Windows IPv6 через TUN на многих сетях
+			// «подключается», а затем рвётся (прямого IPv6 у провайдера нет), и сайты с AAAA-записями не открываются.
+			cfgBlock := !boolTrue[strings.ToLower(kv.Value)]
+			g.ipv6Block = c.opt.IPv6Block || cfgBlock
+			if c.opt.IPv6Block && !cfgBlock {
+				c.rep.Approx++
+				c.rep.note("ipv6 = true в конфиге перекрыт настройкой «Отключить IPv6» (она включена): IPv6 блокируется, приложения используют IPv4")
+			}
 			c.rep.Applied++
 		case "block-quic":
 			v := strings.ToLower(kv.Value)
@@ -761,14 +776,20 @@ func (c *compiler) buildDNS(g *generalResult) map[string]any {
 			nontrivial = true
 		}
 	}
-	wanted := g.hijack || nontrivial || len(servers) > 0
+	// пока IPv6 заблокирован, DNS-запросы обрабатывает Xray и не отдаёт приложениям AAAA-записи (иначе они
+	// сначала пробуют IPv6, получают блокировку после «успешного» подключения и не переходят на IPv4)
+	wanted := g.hijack || nontrivial || len(servers) > 0 || g.ipv6Block
 	if !wanted {
 		return nil
 	}
 	// [Host] и dns-server действуют только если запросы приложений обрабатывает сам Xray
 	if !g.hijack {
 		g.hijack = true
-		c.rep.note("DNS-запросы (порт 53) перенаправлены в DNS-модуль Xray, чтобы действовали dns-server и [Host]")
+		if nontrivial || len(servers) > 0 {
+			c.rep.note("DNS-запросы (порт 53) перенаправлены в DNS-модуль Xray, чтобы действовали dns-server и [Host]")
+		} else {
+			c.rep.note("DNS-запросы (порт 53) обрабатывает Xray без ответов AAAA: IPv6 заблокирован, приложения сразу используют IPv4")
+		}
 	}
 	for _, f := range c.opt.FallbackDNS {
 		add(&servers, f)

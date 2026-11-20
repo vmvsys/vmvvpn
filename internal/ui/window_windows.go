@@ -55,6 +55,11 @@ func setBackground(w webview2.WebView, dark bool) (ok bool) {
 	if !isChromium || ch == nil {
 		return false
 	}
+	return setBackgroundChromium(ch, dark)
+}
+
+// setBackgroundChromium — то же для готового *edge.Chromium. Цвета совпадают с --bg в app.css.
+func setBackgroundChromium(ch *edge.Chromium, dark bool) bool {
 	ctl := ch.GetController()
 	if ctl == nil {
 		return false
@@ -63,7 +68,6 @@ func setBackground(w webview2.WebView, dark bool) (ok bool) {
 	if c2 == nil {
 		return false
 	}
-	// те же цвета, что --bg в app.css
 	col := edge.COREWEBVIEW2_COLOR{A: 255, R: 0xf3, G: 0xf3, B: 0xf3}
 	if dark {
 		col = edge.COREWEBVIEW2_COLOR{A: 255, R: 0x20, G: 0x20, B: 0x20}

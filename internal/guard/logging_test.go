@@ -42,3 +42,13 @@ func TestLoggerRotation(t *testing.T) {
 		t.Error("нет архива .1")
 	}
 }
+
+func TestLogMasksEmails(t *testing.T) {
+	var buf strings.Builder
+	w := redactWriter{&buf}
+	w.Write([]byte("запущен Xray: vpn.example.org-ivan@example.com — vpn.example.org:443\n"))
+	out := buf.String()
+	if strings.Contains(out, "ivan") || !strings.Contains(out, "@example.com") {
+		t.Fatalf("почта должна маскироваться, остаётся только домен: %q", out)
+	}
+}

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -73,6 +74,7 @@ func (m *Mock) Snapshot() guard.State {
 	case "on", "udpfail":
 		st.Enabled, st.Phase, st.Running, st.Healthy = true, guard.PhaseOn, true, true
 		st.Server, st.Since = "Нидерланды · NL-1", now.Add(-2*time.Hour)
+		st.ExitIP, st.PingMS = "203.0.113.7", 48 // адрес из диапазона документации
 		if m.scenario == "udpfail" {
 			st.UDP = "fail"
 		}
@@ -123,6 +125,33 @@ func (m *Mock) LogTail(n int) []string {
 		"2026/11/20 14:01:10 UDP через туннель работает (STUN: внешний адрес 203.0.113.10)",
 		"2026/11/20 14:38:00 подписка обновлена: серверов 4",
 	}
+}
+
+const mockRulesConf = `[General]
+ipv6 = true
+[Rule]
+DOMAIN-SUFFIX,vpn.example.org,PROXY
+DOMAIN-SUFFIX,apple.com,DIRECT
+DOMAIN-SUFFIX,yandex.ru,DIRECT
+DOMAIN-SUFFIX,vk.com,DIRECT
+DOMAIN-SUFFIX,ads.example,REJECT
+FINAL,PROXY
+`
+
+// ExplainTarget в макете работает по небольшому набору правил (демонстрация окна проверки).
+func (m *Mock) ExplainTarget(ctx context.Context, input string) (rules.Explanation, error) {
+	t, err := rules.ParseTarget(input)
+	if err != nil {
+		return rules.Explanation{}, err
+	}
+	c, err := rules.Build(ctx, mockRulesConf, nil, rules.Options{IPv6Block: true, BlockQUIC: true})
+	if err != nil {
+		return rules.Explanation{}, err
+	}
+	if t.Domain != "" {
+		t.IPs = []netip.Addr{netip.MustParseAddr("203.0.113.20")}
+	}
+	return c.Explain(t, nil), nil
 }
 
 // IsOffline сообщает, что сценарий имитирует отсутствие службы.

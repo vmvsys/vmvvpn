@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"vmvvpn/internal/netfetch"
 	"vmvvpn/internal/sub"
 )
 
@@ -34,8 +35,9 @@ func measure(ctx context.Context, servers []sub.Server) map[string]time.Duration
 			defer wg.Done()
 			defer func() { <-sem }()
 			start := time.Now()
-			d := net.Dialer{Timeout: 2 * time.Second}
-			c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.Address, strconv.Itoa(s.Port)))
+			dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			c, err := netfetch.DialDirect(dctx, "tcp", net.JoinHostPort(s.Address, strconv.Itoa(s.Port)))
+			cancel()
 			rtt := time.Duration(0)
 			if err == nil {
 				rtt = time.Since(start)

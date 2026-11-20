@@ -78,9 +78,11 @@ type tray struct {
 	icon      string
 	tooltip   string
 	toggle    *systray.MenuItem
-	popup     *exec.Cmd
-	popupGone time.Time
 	mainWin   *exec.Cmd
+	host      *exec.Cmd // постоянный скрытый процесс быстрого окна
+	hostFails []time.Time
+	edgePopup *exec.Cmd // запасной вариант: быстрое окно через Edge
+	quitting  bool
 }
 
 // RunTray запускает значок: один экземпляр на пользователя, значок в трее, окна — дочерними процессами.
@@ -155,6 +157,7 @@ func (t *tray) onReady() {
 		}
 	}()
 	go t.pollLoop()
+	t.startHost()
 
 	if t.o.Show {
 		go func() { time.Sleep(300 * time.Millisecond); t.openMain(false) }()
@@ -312,44 +315,130 @@ func findEdge() string {
 	return ""
 }
 
-func (t *tray) edgeFallback(kind, urlStr string, x, y, w, h int) {
+func (t *tray) edgeFallback(kind, urlStr string, x, y, w, h int) *exec.Cmd {
 	edgeExe := findEdge()
 	if edgeExe == "" {
-		return
+		return nil
 	}
 	args := []string{"--app=" + urlStr, "--user-data-dir=" + filepath.Join(localAppData(), "edge"),
 		"--no-first-run", "--no-default-browser-check", fmt.Sprintf("--window-size=%d,%d", w, h)}
 	if kind == "popup" {
 		args = append(args, fmt.Sprintf("--window-position=%d,%d", x-w/2, y-h-12))
 	}
-	_ = exec.Command(edgeExe, args...).Start()
+	cmd := exec.Command(edgeExe, args...)
+	if cmd.Start() != nil {
+		return nil
+	}
+	return cmd
 }
 
-func (t *tray) togglePopup() {
+// ---------- быстрое окно у трея ----------
+
+const (
+	popupW = 340
+	popupH = 380
+)
+
+// startHost запускает постоянный скрытый процесс быстрого окна. Он прогревает WebView2 заранее,
+// поэтому щелчок по значку показывает окно мгновенно. Если процесс падает, его перезапускают
+// (не чаще 3 раз за минуту), а пока его нет, окно открывается через Edge.
+func (t *tray) startHost() {
+	ClosePopupHost() // хозяин от прежнего значка держит устаревший токен
+	for i := 0; i < 20 && PopupHostWindow() != 0; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
 	t.mu.Lock()
-	running := t.popup != nil
-	recentlyClosed := time.Since(t.popupGone) < 450*time.Millisecond
-	cmd := t.popup
-	t.mu.Unlock()
-	if running {
-		if cmd != nil && cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+	if t.quitting {
+		t.mu.Unlock()
 		return
 	}
-	if recentlyClosed {
-		return // окно только что закрылось само при щелчке по значку: это и был «закрыть»
+	now := time.Now()
+	recent := t.hostFails[:0]
+	for _, f := range t.hostFails {
+		if now.Sub(f) < time.Minute {
+			recent = append(recent, f)
+		}
+	}
+	t.hostFails = recent
+	if len(t.hostFails) >= 3 {
+		t.mu.Unlock()
+		return // не получается: остаётся запасной путь через Edge
+	}
+	t.mu.Unlock()
+
+	u := t.srv.URL("/popup.html", nil)
+	cmd := exec.Command(t.self, "window", "--kind", "popuphost", "--url", u,
+		"--w", strconv.Itoa(popupW), "--h", strconv.Itoa(popupH), "--dark", strconv.FormatBool(SystemDark()))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Start(); err != nil {
+		t.mu.Lock()
+		t.hostFails = append(t.hostFails, time.Now())
+		t.mu.Unlock()
+		return
+	}
+	t.mu.Lock()
+	t.host = cmd
+	t.mu.Unlock()
+	go func() {
+		err := cmd.Wait()
+		t.mu.Lock()
+		if t.host == cmd {
+			t.host = nil
+		}
+		quitting := t.quitting
+		if err != nil {
+			t.hostFails = append(t.hostFails, time.Now())
+		}
+		t.mu.Unlock()
+		if !quitting {
+			time.Sleep(2 * time.Second)
+			t.startHost()
+		}
+	}()
+}
+
+func (t *tray) stopHost() {
+	t.mu.Lock()
+	t.quitting = true
+	cmd := t.host
+	t.mu.Unlock()
+	ClosePopupHost()
+	if cmd != nil && cmd.Process != nil {
+		go func() { time.Sleep(500 * time.Millisecond); _ = cmd.Process.Kill() }()
+	}
+}
+
+// togglePopup — левый щелчок по значку: показать быстрое окно у значка или спрятать, если оно открыто.
+func (t *tray) togglePopup() {
+	if TogglePopup() {
+		return
+	}
+	// хозяин не запущен (нет WebView2 или он упал): открываем страницу через Edge
+	t.mu.Lock()
+	cmd := t.edgePopup
+	t.mu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+		t.mu.Lock()
+		t.edgePopup = nil
+		t.mu.Unlock()
+		return
 	}
 	x, y := CursorPos()
 	u := t.srv.URL("/popup.html", nil)
-	cmd = t.launch("popup", u, x, y, 340, 380, func() {
+	if c := t.edgeFallback("popup", u, x, y, popupW, popupH); c != nil {
 		t.mu.Lock()
-		t.popup, t.popupGone = nil, time.Now()
+		t.edgePopup = c
 		t.mu.Unlock()
-	})
-	t.mu.Lock()
-	t.popup = cmd
-	t.mu.Unlock()
+		go func() {
+			_ = c.Wait()
+			t.mu.Lock()
+			if t.edgePopup == c {
+				t.edgePopup = nil
+			}
+			t.mu.Unlock()
+		}()
+	}
 }
 
 func (t *tray) openMain(settings bool) {

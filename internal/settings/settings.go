@@ -67,6 +67,16 @@ func Default() Settings {
 	}
 }
 
+// NormalizeURL дописывает https://, если ссылка введена без схемы (пользователь набрал адрес вручную).
+// Ссылки с другой схемой (например ftp://) не трогаются: их отклонит проверка.
+func NormalizeURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.Contains(raw, "://") {
+		return raw
+	}
+	return "https://" + strings.TrimLeft(raw, "/")
+}
+
 // Normalize подставляет значения по умолчанию в некорректные поля.
 func (s *Settings) Normalize() {
 	d := Default()
@@ -82,7 +92,7 @@ func (s *Settings) Normalize() {
 	default:
 		s.UDPMode = ""
 	}
-	s.RulesURL = strings.TrimSpace(s.RulesURL)
+	s.RulesURL = NormalizeURL(s.RulesURL)
 	s.IPv6 = strings.ToLower(strings.TrimSpace(s.IPv6))
 	if s.IPv6 != "block" && s.IPv6 != "proxy" {
 		s.IPv6 = d.IPv6
@@ -99,7 +109,7 @@ func (s *Settings) Normalize() {
 	default:
 		s.LogLevel = d.LogLevel
 	}
-	s.SubscriptionURL = strings.TrimSpace(s.SubscriptionURL)
+	s.SubscriptionURL = NormalizeURL(s.SubscriptionURL)
 }
 
 // Load читает settings.json. Если файла нет — возвращает настройки по умолчанию.

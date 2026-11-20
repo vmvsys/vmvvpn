@@ -39,7 +39,16 @@
     $('status').textContent = d.title;
     $('substatus').textContent = d.sub;
     const s = state || {};
-    $('f-server').textContent = s.server ? s.server : (s.sub_url_set ? 'выберется автоматически' : '—');
+    const pref = (s.preferred_server || '').trim();
+    $('f-server').textContent = s.server
+      ? s.server + (pref ? '' : ' · автовыбор')
+      : (pref ? pref + ' · выбран вами' : (s.sub_url_set ? 'выберется автоматически' : '—'));
+    const live = s.phase === 'on' && !offline;
+    $('row-ip').hidden = $('row-ping').hidden = !live;
+    if (live) {
+      $('f-ip').textContent = s.exit_ip || 'определяю…';
+      $('f-ping').textContent = s.ping_ms > 0 ? s.ping_ms + ' мс' : (s.ping_ms < 0 ? 'нет ответа' : 'измеряю…');
+    }
     $('f-updated').textContent = s.sub_url_set ? VM.when(s.last_refresh) : '—';
     $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
     $('setup-card').hidden = d.phase !== 'unconfigured';
@@ -139,6 +148,7 @@
       const t = (await navigator.clipboard.readText()).trim();
       if (!t) { verdict(kind, { cls: 'bad', text: 'В буфере обмена пусто. Скопируйте ссылку и повторите.' }); return; }
       input.value = t;
+      VM.fixUrl(input);
       check(kind);
     } catch (e) {
       input.focus();
@@ -154,8 +164,9 @@
   for (const kind of ['sub', 'rules']) {
     const input = $(kind === 'sub' ? 'sub-url' : 'rules-url');
     let t;
-    input.addEventListener('input', () => { clearTimeout(t); verdict(kind, null); t = setTimeout(() => check(kind), 900); });
-    input.addEventListener('paste', () => { clearTimeout(t); setTimeout(() => check(kind), 50); });
+    input.addEventListener('input', () => { VM.fixUrl(input); clearTimeout(t); verdict(kind, null); t = setTimeout(() => check(kind), 900); });
+    input.addEventListener('paste', () => { clearTimeout(t); setTimeout(() => { VM.fixUrl(input); check(kind); }, 50); });
+    input.addEventListener('blur', () => VM.fixUrl(input));
   }
 
   function setSaveMsg(cls, text) {
@@ -168,6 +179,7 @@
     const btn = $('save');
     btn.disabled = true;
     setSaveMsg('', 'Сохраняю…');
+    VM.fixUrl($('sub-url')); VM.fixUrl($('rules-url'));
     try {
       const body = {
         subscription_url: $('sub-url').value.trim(),
@@ -188,8 +200,7 @@
       dirty = false;
       await poll();
       VM.toast(body.subscription_url ? 'Сохранено. Теперь нажмите большую кнопку, чтобы включить.' : 'Сохранено');
-      // серверы и правила подтягиваются сразу, без ожидания таймера
-      if (body.subscription_url || body.rules_url) VM.api('POST', '/refresh', {}, 240000).then(poll, () => {});
+      // серверы и правила служба подтягивает сама сразу после сохранения (смена ссылки запускает обновление)
       show('home');
     } catch (e) {
       setSaveMsg('bad', 'Не сохранено: ' + e.message);
@@ -250,6 +261,32 @@
     try { await navigator.clipboard.writeText($('log-text').textContent); VM.toast('Скопировано'); } catch (e) { VM.toast('Не удалось скопировать'); }
   });
 
+  // ---------- проверка правил ----------
+  const rdlg = $('rule-dlg');
+  const OUT = { proxy: 'Через VPN', direct: 'Напрямую, мимо VPN', block: 'Блокируется' };
+  async function explain() {
+    const input = $('rule-input').value.trim();
+    const v = $('rule-verdict'); const t = $('rule-text');
+    if (!input) { $('rule-input').focus(); return; }
+    $('rule-go').disabled = true;
+    v.hidden = false; v.dataset.out = ''; v.textContent = 'Проверяю…'; t.hidden = true;
+    try {
+      const r = await VM.api('POST', '/explain', { input }, 30000);
+      v.dataset.out = r.outcome;
+      v.textContent = OUT[r.outcome] || r.outcome;
+      t.hidden = false; t.textContent = r.text;
+    } catch (e) {
+      v.dataset.out = 'error'; v.textContent = e.message; t.hidden = true;
+    } finally { $('rule-go').disabled = false; }
+  }
+  $('explain-open').addEventListener('click', () => {
+    if (rdlg.showModal) rdlg.showModal(); else rdlg.setAttribute('open', '');
+    $('rule-input').focus();
+  });
+  $('rule-close').addEventListener('click', () => rdlg.close());
+  $('rule-go').addEventListener('click', explain);
+  $('rule-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); explain(); } });
+
   // ---------- размер текста ----------
   function bumpText(delta) {
     const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-scale')) || 1;
@@ -261,7 +298,7 @@
   $('text-smaller').addEventListener('click', () => bumpText(-0.1));
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && view === 'settings' && !dlg.open) show('home');
+    if (e.key === 'Escape' && view === 'settings' && !dlg.open && !rdlg.open) show('home');
   });
 
   // ---------- старт ----------

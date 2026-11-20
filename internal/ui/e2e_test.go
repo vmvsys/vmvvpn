@@ -58,5 +58,58 @@ func TestSaveSettingsE2E(t *testing.T) {
 	if !strings.Contains(got, "example.org/sub/abc") {
 		t.Fatalf("настройки не сохранились: %s", got)
 	}
+	// адрес, набранный вручную без схемы, получает https://
+	if code, out := do("PUT", "/api/settings", `{"subscription_url":"panel.example.com:2096/sub/xyz","rules_url":""}`); code != 200 {
+		t.Fatalf("PUT без схемы: %d %s", code, out)
+	}
+	_, got = do("GET", "/api/settings", "")
+	if !strings.Contains(got, `"https://panel.example.com:2096/sub/xyz"`) {
+		t.Fatalf("https:// не подставлен: %s", got)
+	}
 	_ = url.Values{}
+}
+
+// Проверка правил через весь путь «окно → сервер интерфейса → API».
+func TestExplainEndpoint(t *testing.T) {
+	s, _ := startMock(t)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	if resp, err := c.Get(s.URL("/", nil)); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+	}
+	base := "http://127.0.0.1:" + itoa(s.Port)
+	post := func(input string) (int, string) {
+		req, _ := http.NewRequest("POST", base+"/api/explain", strings.NewReader(`{"input":"`+input+`"}`))
+		req.Header.Set("X-VMVPN", "1")
+		req.Header.Set("Origin", base)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	code, out := post("yandex.ru")
+	if code != 200 || !strings.Contains(out, `"outcome":"direct"`) || !strings.Contains(out, "DOMAIN-SUFFIX,yandex.ru,DIRECT") {
+		t.Fatalf("yandex.ru: %d %s", code, out)
+	}
+	code, out = post("whoer.net")
+	if code != 200 || !strings.Contains(out, `"outcome":"proxy"`) {
+		t.Fatalf("whoer.net: %d %s", code, out)
+	}
+	if code, out = post("не домен"); code != 422 {
+		t.Fatalf("ожидалась ошибка 422, получено %d %s", code, out)
+	}
+}
+
+// Без правил проверка объясняет, что делать, а не падает.
+func TestExplainWithoutRules(t *testing.T) {
+	dir := t.TempDir()
+	g := guard.New(guard.Options{DataDir: dir, InstallDir: dir, Version: "t"})
+	if _, err := g.ExplainTarget(t.Context(), "yandex.ru"); err == nil || !strings.Contains(err.Error(), "не указана") {
+		t.Fatalf("ожидалось объяснение про отсутствие ссылки на правила, получено %v", err)
+	}
 }

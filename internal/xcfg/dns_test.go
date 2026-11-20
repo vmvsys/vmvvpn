@@ -99,3 +99,55 @@ func TestHostsAndDNSHijackAtRuntime(t *testing.T) {
 		t.Errorf("[Host] *.corp.example → %q, ожидалось 10.1.1.1", got)
 	}
 }
+
+// Пока IPv6 заблокирован, приложения не должны получать AAAA-записи: иначе они пробуют IPv6, «подключаются»
+// к TUN и после блокировки не переходят на IPv4 (так не открывались сайты с AAAA, когда у провайдера нет IPv6).
+func TestNoAAAAWhileIPv6Blocked(t *testing.T) {
+	testx.Xray(t)
+	text := "[General]\nipv6 = true\n[Host]\ndual.example = 10.1.1.1, 2001:db8::1\n[Rule]\nFINAL,PROXY\n"
+	comp, err := rules.Build(context.Background(), text, nil, rules.Options{IPv6Block: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !comp.IPv6Block || !comp.DNSHijack || comp.DNS["queryStrategy"] != "UseIPv4" {
+		t.Fatalf("ipv6 = true в конфиге не должен отменять блокировку: block=%v hijack=%v dns=%v", comp.IPv6Block, comp.DNSHijack, comp.DNS)
+	}
+	srv := mustServer(t, "vless://"+id+"@127.0.0.1:443?type=tcp&security=none#x")
+	data, err := Build(Params{Server: srv, Rules: comp, TunDNS: []string{"1.1.1.1"}, LogLevel: "warning"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	json.Unmarshal(data, &cfg)
+	port := freePort(t)
+	cfg["inbounds"] = []any{map[string]any{"tag": "tun-in", "listen": "127.0.0.1", "port": port, "protocol": "dokodemo-door",
+		"settings": map[string]any{"address": "8.8.8.8", "port": 53, "network": "udp"}}}
+	startXray(t, "client", cfg, 0)
+
+	query := func(qtype uint16) (answers int, ok bool) {
+		conn, err := net.Dial("udp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		q := dnsQueryFor(0x4321, "dual.example")
+		binary.BigEndian.PutUint16(q[len(q)-4:], qtype)
+		buf := make([]byte, 2048)
+		for try := 0; try < 6; try++ {
+			conn.Write(q)
+			conn.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+			if n, err := conn.Read(buf); err == nil && n >= 12 {
+				return int(binary.BigEndian.Uint16(buf[6:])), true
+			}
+		}
+		return 0, false
+	}
+	if n, ok := query(1); !ok || n == 0 {
+		t.Fatalf("A-запрос: ответов %d, получен=%v", n, ok)
+	}
+	if n, ok := query(28); !ok {
+		t.Fatal("AAAA-запрос остался без ответа: приложение будет ждать тайм-аут")
+	} else if n != 0 {
+		t.Fatalf("AAAA-запрос вернул %d записей при заблокированном IPv6", n)
+	}
+}

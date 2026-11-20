@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"vmvvpn/internal/netfetch"
@@ -100,8 +101,12 @@ func Due(dataDir string, now time.Time) bool {
 	return now.Sub(m.Checked) >= wait
 }
 
+var updateMu sync.Mutex // одна загрузка за раз: параллельные нажатия «Обновить» не качают файлы дважды
+
 // Update скачивает и устанавливает свежие базы. changed — файлы действительно сменились.
 func Update(ctx context.Context, dataDir string, logf func(string, ...any)) (changed bool, err error) {
+	updateMu.Lock()
+	defer updateMu.Unlock()
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}

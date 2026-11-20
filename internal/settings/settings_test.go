@@ -70,3 +70,21 @@ func TestWriteFileAtomicOverwrites(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 }
+
+func TestNormalizeURL(t *testing.T) {
+	cases := map[string]string{
+		"":                           "",
+		"  example.org/sub/abc ":     "https://example.org/sub/abc",
+		"https://example.org/x":      "https://example.org/x",
+		"http://example.org/x":       "http://example.org/x",
+		"//example.org/x":            "https://example.org/x",
+		"ftp://example.org/x":        "ftp://example.org/x", // отклонит проверка схемы
+		"HTTPS://Example.org/Path":   "HTTPS://Example.org/Path",
+		"panel.example.com:2096/sub": "https://panel.example.com:2096/sub",
+	}
+	for in, want := range cases {
+		if got := NormalizeURL(in); got != want {
+			t.Errorf("NormalizeURL(%q) = %q, ожидалось %q", in, got, want)
+		}
+	}
+}

@@ -135,5 +135,22 @@
     }, 3000);
   }
 
-  window.VM = { q, api, loadEnv, when, describe, POWER_SVG, LOGO_SVG, toast };
+  // Автоподстановка https://: пользователь начал вводить адрес вручную без схемы.
+  // Пока он набирает саму схему («h», «http», «https:/») или уже ввёл свою («ftp://»), ничего не трогаем.
+  function fixUrl(el) {
+    const v = el.value;
+    const t = v.replace(/^\s+/, '');
+    if (!t) return;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return;
+    const lt = t.toLowerCase();
+    if ('http://'.startsWith(lt) || 'https://'.startsWith(lt)) return; // человек набирает схему сам
+    const pos = el.selectionStart;
+    el.value = 'https://' + t;
+    if (typeof pos === 'number') {
+      const p = Math.max(0, pos - (v.length - t.length)) + 8;
+      try { el.setSelectionRange(p, p); } catch (e) { /* поле без выделения */ }
+    }
+  }
+
+  window.VM = { q, api, fixUrl, loadEnv, when, describe, POWER_SVG, LOGO_SVG, toast };
 })();
