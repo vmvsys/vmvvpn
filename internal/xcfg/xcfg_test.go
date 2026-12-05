@@ -127,6 +127,53 @@ func TestMethodKeyVariant(t *testing.T) {
 	}
 }
 
+func TestRealityServerName(t *testing.T) {
+	p := Params{
+		Server:      mustServer(t, "vless://"+id+"@vpn.example.org:443?type=tcp&security=reality&pbk=PUB#x"),
+		ConnectAddr: "203.0.113.7",
+		TunDNS:      []string{"1.1.1.1"},
+	}
+	raw, _ := json.Marshal(outbound(build(t, p), "proxy"))
+	s := string(raw)
+	if !strings.Contains(s, `"serverName":"vpn.example.org"`) || !strings.Contains(s, "203.0.113.7") {
+		t.Fatalf("домен без sni: %s", s)
+	}
+	p.Server = mustServer(t, "vless://"+id+"@vpn.example.org:443?type=tcp&security=reality&pbk=PUB&sni=www.example.com#x")
+	raw, _ = json.Marshal(outbound(build(t, p), "proxy"))
+	if !strings.Contains(string(raw), `"serverName":"www.example.com"`) {
+		t.Fatalf("явный sni: %s", raw)
+	}
+	p.Server = mustServer(t, "vless://"+id+"@203.0.113.10:443?type=tcp&security=reality&pbk=PUB#x")
+	p.ConnectAddr = "203.0.113.10"
+	raw, _ = json.Marshal(outbound(build(t, p), "proxy"))
+	s = string(raw)
+	if strings.Contains(s, `"serverName":"203.0.113.10"`) || !strings.Contains(s, `"serverName":""`) {
+		t.Fatalf("хост-IP без sni: %s", s)
+	}
+}
+
+func TestFinalMaskPassthrough(t *testing.T) {
+	fm := `{"tcp":[{"type":"fragment"}]}`
+	enc := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(fm, "{", "%7B"), "}", "%7D"), `"`, "%22")
+	with := build(t, Params{
+		Server: mustServer(t, "vless://"+id+"@h.example:443?type=tcp&security=reality&pbk=PUB&sni=h.example&fm="+enc+"#x"),
+		TunDNS: []string{"1.1.1.1"},
+	})
+	ss := outbound(with, "proxy")["streamSettings"].(map[string]any)
+	mask, ok := ss["finalmask"].(map[string]any)
+	if !ok || mask["tcp"] == nil {
+		t.Fatalf("finalmask: %#v", ss["finalmask"])
+	}
+	without := build(t, Params{
+		Server: mustServer(t, "vless://"+id+"@h.example:443?type=tcp&security=reality&pbk=PUB&sni=h.example#x"),
+		TunDNS: []string{"1.1.1.1"},
+	})
+	ss = outbound(without, "proxy")["streamSettings"].(map[string]any)
+	if _, ok := ss["finalmask"]; ok {
+		t.Fatalf("без fm ключа finalmask быть не должно: %#v", ss["finalmask"])
+	}
+}
+
 func TestReplacedAddressKeepsSNI(t *testing.T) {
 	p := Params{
 		Server:      mustServer(t, "vless://"+id+"@vpn.example.org:443?type=tcp&security=tls#x"), // sni не задан

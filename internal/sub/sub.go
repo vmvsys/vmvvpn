@@ -36,6 +36,7 @@ type Server struct {
 	ShortID    string         `json:"sid,omitempty"`
 	SpiderX    string         `json:"spx,omitempty"`
 	PQV        string         `json:"pqv,omitempty"`
+	FinalMask  map[string]any `json:"fm,omitempty"`
 	Service    string         `json:"service_name,omitempty"`
 	Authority  string         `json:"authority,omitempty"`
 	MultiMode  bool           `json:"multi_mode,omitempty"`
@@ -237,6 +238,8 @@ func ParseLink(link string) (Server, error) {
 		}
 		if s.Finger == "" {
 			s.Finger = "chrome"
+		} else if !realityFingerprint(s.Finger) {
+			return Server{}, fmt.Errorf("%s: для REALITY отпечаток %q не подходит (нужен chrome, firefox или safari)", label(s), s.Finger)
 		}
 	default:
 		return Server{}, fmt.Errorf("%s: security=%q не поддерживается", label(s), sec)
@@ -249,7 +252,27 @@ func ParseLink(link string) (Server, error) {
 		}
 		s.Extra = m
 	}
+	if e := q.Get("fm"); e != "" {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(e), &m); err != nil || m == nil {
+			if err == nil {
+				err = errors.New("ожидался объект JSON")
+			}
+			return Server{}, fmt.Errorf("%s: параметр fm не разобран: %v", label(s), err)
+		}
+		s.FinalMask = m
+	}
 	return s, nil
+}
+
+// realityFingerprint сообщает, входит ли имя в тройку, для которой Xray гарантирует REALITY.
+// Сравнение без учёта регистра; исходная строка не меняется.
+func realityFingerprint(fp string) bool {
+	switch strings.ToLower(fp) {
+	case "chrome", "firefox", "safari":
+		return true
+	}
+	return false
 }
 
 func label(s Server) string {

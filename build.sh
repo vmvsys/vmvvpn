@@ -44,7 +44,7 @@ fi
 # ---------- 3. значки и ресурсы ----------
 say "Рисую значки из SVG (16, 20, 24, 32, 48, 256) и собираю ресурсы exe"
 go run ./tools/mkicon
-go run ./tools/mksyso -manifest packaging/windows/vmvvpn.manifest -ico assets/icons/vmvvpn-app.ico -o cmd/vmvvpn/resource_windows_amd64.syso
+go run ./tools/mksyso -manifest packaging/windows/vmvvpn.manifest -ico assets/icons/vmvvpn-app.ico -version "$VERSION" -o cmd/vmvvpn/resource_windows_amd64.syso
 
 # ---------- 4. встроенные файлы ----------
 say "Упаковываю встроенные файлы (go:embed)"

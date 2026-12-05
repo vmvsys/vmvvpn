@@ -107,6 +107,10 @@ vmvvpn rules test https://example.com/proxy.conf yandex.ru 77.88.55.88 vk.com=87
 - Загрузка подписки и правил: только `http(s)`, лимит размера, таймауты, не более 5 перенаправлений, есть «прямой» путь мимо туннеля.
 - Исключения в Defender не добавляются, скрытых действий нет.
 
+Reality links follow the current Xray share-link rules. If `sni` is omitted and the host is a domain name, that host is used as `serverName`. An `fm` parameter is copied into `finalmask` and is not created when the link has none. For Reality, `fp` must be `chrome`, `firefox`, or `safari`; an empty `fp` stays `chrome`.
+
+Ссылки Reality следуют текущим правилам Xray. Если `sni` нет, а хост — домен, в `serverName` попадает этот хост. Параметр `fm` переносится в `finalmask` и не создаётся, если его в ссылке нет. Для Reality `fp` может быть только `chrome`, `firefox` или `safari`; пустой `fp` остаётся `chrome`.
+
 ## Устройство и документы
 
 | Документ | О чём |

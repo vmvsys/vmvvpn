@@ -47,6 +47,53 @@ func TestParseXHTTPRealityExtraUnicode(t *testing.T) {
 	}
 }
 
+func TestParseFinalMask(t *testing.T) {
+	fm := `{"tcp":[{"type":"fragment"}]}`
+	enc := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(fm, "{", "%7B"), "}", "%7D"), `"`, "%22")
+	s, err := ParseLink("vless://" + uuid + "@h.example:443?type=tcp&security=reality&pbk=K&sni=h.example&fm=" + enc + "#x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcp, _ := s.FinalMask["tcp"].([]any)
+	if len(tcp) != 1 {
+		t.Fatalf("fm: %#v", s.FinalMask)
+	}
+	plain, err := ParseLink("vless://" + uuid + "@h.example:443?type=tcp&security=reality&pbk=K&sni=h.example#x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.FinalMask != nil {
+		t.Fatalf("без fm поле должно быть пустым: %#v", plain.FinalMask)
+	}
+	if _, err := ParseLink("vless://" + uuid + "@h.example:443?type=tcp&security=reality&pbk=K&sni=h.example&fm=%5B%5D#x"); err == nil {
+		t.Fatal("битый fm должен давать ошибку")
+	}
+}
+
+func TestParseRealityFingerprint(t *testing.T) {
+	base := "vless://" + uuid + "@h.example:443?type=tcp&security=reality&pbk=K&sni=h.example"
+	s, err := ParseLink(base + "#x")
+	if err != nil || s.Finger != "chrome" {
+		t.Fatalf("пустой fp: %+v %v", s, err)
+	}
+	s, err = ParseLink(base + "&fp=firefox#x")
+	if err != nil || s.Finger != "firefox" {
+		t.Fatalf("firefox: %+v %v", s, err)
+	}
+	s, err = ParseLink(base + "&fp=Safari#x")
+	if err != nil || s.Finger != "Safari" {
+		t.Fatalf("Safari должен сохраниться как в ссылке: %+v %v", s, err)
+	}
+	for _, fp := range []string{"ios", "qq", "random", "randomized"} {
+		if _, err := ParseLink(base + "&fp=" + fp + "#x"); err == nil {
+			t.Errorf("fp=%s на REALITY должен быть отклонён", fp)
+		}
+	}
+	if _, err := ParseLink("vless://" + uuid + "@h.example:443?type=tcp&security=tls&fp=ios#x"); err != nil {
+		t.Fatalf("fp=ios на TLS допустим: %v", err)
+	}
+}
+
 func TestParseXHTTPDefaults(t *testing.T) {
 	s, err := ParseLink("vless://" + uuid + "@h.example:443?type=xhttp&security=tls&sni=h.example#x")
 	if err != nil {

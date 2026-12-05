@@ -227,8 +227,14 @@ func buildOutbound(p Params) (map[string]any, error) {
 
 	switch s.Security {
 	case "reality":
+		// Пустой sni и доменный хост: serverName — этот хост, не IP подключения.
+		// Явный sni не заменяется. Хост-IP остаётся с пустым serverName (Client Hello без SNI).
+		serverName := s.SNI
+		if serverName == "" && !IsIP(s.Address) {
+			serverName = s.Address
+		}
 		rs := map[string]any{
-			"serverName":  s.SNI,
+			"serverName":  serverName,
 			"fingerprint": orDefault(s.Finger, "chrome"),
 			"publicKey":   s.PublicKey,
 			"shortId":     s.ShortID,
@@ -295,6 +301,10 @@ func buildOutbound(p Params) (map[string]any, error) {
 		stream["httpupgradeSettings"] = hs
 	default:
 		return nil, fmt.Errorf("транспорт %q не поддерживается", s.Network)
+	}
+
+	if s.FinalMask != nil {
+		stream["finalmask"] = s.FinalMask
 	}
 
 	ob := map[string]any{

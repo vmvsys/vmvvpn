@@ -2,8 +2,15 @@
 
 Версия сборки записывается как ДДММГГЧЧММ по московскому времени (например, `2011261822` — 20.11.2026 18:22) и совпадает с названием релиза.
 
+The build stamp is `DDMMYYHHmm` in Moscow time (for example, `2011261822` is 20 November 2026, 18:22) and matches the release name. Windows `FileVersion` and `ProductVersion` are four 16-bit fields from that same stamp: day, month, year, and `HHmm`. One field cannot hold all ten digits. The in-app label stays the full stamp.
+
+Числовые `FileVersion` и `ProductVersion` в Windows — четыре 16-битных поля из той же метки: день, месяц, год и `ЧЧММ`. Одно поле не вмещает все десять цифр. Подпись в программе остаётся полной меткой.
+
 ## Что нового в этой сборке
-- Режим работы на главном экране — выпадающий список «По правилам / Всё через VPN / Всё напрямую». По умолчанию «По правилам». Переход на «Всё через VPN» или «Всё напрямую» требует подтверждения в окне с описанием последствий (по умолчанию выбрана «Отмена»), возврат «По правилам» подтверждения не требует.
+
+If a Reality link omits `sni` and the host is a domain name, that host is used as `serverName`. An explicit `sni` is left unchanged. A host that is already an IP keeps the documented Client Hello without SNI. An `fm` parameter is passed through to `finalmask` and is not invented when absent. For Reality, a non-empty `fp` other than `chrome`, `firefox`, or `safari` is rejected; an empty `fp` stays `chrome`.
+
+Если в ссылке Reality нет `sni`, а хост — домен, в `serverName` попадает этот хост. Явный `sni` не меняется. Если хост уже IP, остаётся задокументированный Client Hello без SNI. Параметр `fm` переносится в `finalmask` и не придумывается, если его нет. Для Reality непустой `fp`, кроме `chrome`, `firefox` и `safari`, отклоняется; пустой `fp` остаётся `chrome`.
 
 VPN-клиент для Windows 11 x64: служба + значок в трее + окно. Один установочный файл `VMVVPN-Setup.exe`.
 

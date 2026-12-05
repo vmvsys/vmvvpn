@@ -1,0 +1,23 @@
+name: link-params
+
+on:
+  push:
+    paths:
+      - "internal/sub/**"
+      - "internal/xcfg/**"
+      - ".github/workflows/link-params.yml"
+  pull_request:
+    paths:
+      - "internal/sub/**"
+      - "internal/xcfg/**"
+      - ".github/workflows/link-params.yml"
+
+jobs:
+  link-params:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/sub ./internal/xcfg -count=1 -timeout 3m

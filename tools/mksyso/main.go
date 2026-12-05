@@ -17,6 +17,7 @@ import (
 const (
 	rtIcon      = 3
 	rtGroupIcon = 14
+	rtVersion   = 16
 	rtManifest  = 24
 	lang        = 0x0409
 )
@@ -213,6 +214,7 @@ func coff(section []byte, relocs []uint32) []byte {
 func main() {
 	icoPath := flag.String("ico", "", "значок приложения (.ico)")
 	manifest := flag.String("manifest", "", "манифест (.manifest)")
+	version := flag.String("version", "", "метка версии ДДММГГЧЧММ")
 	out := flag.String("o", "", "выходной .syso")
 	flag.Parse()
 	if *out == "" || *manifest == "" {
@@ -226,6 +228,9 @@ func main() {
 		os.Exit(1)
 	}
 	res = append(res, resource{rtManifest, 1, mb})
+	if *version != "" {
+		res = append(res, resource{rtVersion, 1, versionResource(*version)})
+	}
 	if *icoPath != "" {
 		ib, err := os.ReadFile(*icoPath)
 		if err != nil {
