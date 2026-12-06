@@ -21,6 +21,13 @@
 
   <!-- ===== Главный экран ===== -->
   <main id="home" class="home">
+    <div class="power-wrap" id="power-wrap">
+      <button class="power" id="power" type="button" aria-pressed="false" aria-label="Turn protection on"></button>
+      <span class="spin" aria-hidden="true"></span>
+    </div>
+    <h1 class="status" id="status" aria-live="polite" data-i18n="loading">Loading...</h1>
+    <p class="substatus" id="substatus" hidden></p>
+    <div class="mode-gap" id="mode-gap" hidden></div>
     <div class="mode-row" id="modes" hidden>
       <label class="lbl" for="mode-select" data-i18n="mode">Mode</label>
       <select class="input" id="mode-select" data-i18n-aria="mode" aria-label="Mode">
@@ -29,14 +36,6 @@
         <option value="direct" data-i18n="modeDirect">Everything direct</option>
       </select>
     </div>
-    <div class="mode-gap" id="mode-gap" hidden></div>
-
-    <div class="power-wrap" id="power-wrap">
-      <button class="power" id="power" type="button" aria-pressed="false" aria-label="Turn protection on"></button>
-      <span class="spin" aria-hidden="true"></span>
-    </div>
-    <h1 class="status" id="status" aria-live="polite" data-i18n="loading">Loading...</h1>
-    <p class="substatus" id="substatus" hidden></p>
 
     <dl class="facts">
       <div class="card fact"><dt data-i18n="server">Server</dt><dd id="f-server">-</dd></div>
