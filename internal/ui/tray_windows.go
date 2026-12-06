@@ -82,7 +82,7 @@ type tray struct {
 	tooltip                                      string
 	toggle                                       *systray.MenuItem
 	refreshItem, settingsItem, logItem, quitItem *systray.MenuItem
-	mainWin                                      *exec.Cmd
+	mainWin, edgeWin                             *exec.Cmd
 
 	notifier Notifier // уведомления о потере связи, восстановлении и смене сервера
 	lang     string
@@ -190,7 +190,7 @@ func (t *tray) onReady() {
 			case <-t.logItem.ClickedCh:
 				t.openMainWith(url.Values{"view": {"settings"}, "log": {"1"}})
 			case <-t.quitItem.ClickedCh:
-				Quit(winsvc.Stop, func(code int) {
+				Quit(t.closeWindows, winsvc.Stop, func(code int) {
 					systray.Quit()
 					os.Exit(code)
 				})
@@ -380,7 +380,10 @@ func (t *tray) spawn(kind, urlStr string, x, y, w, h int) (*exec.Cmd, error) {
 func (t *tray) launch(kind, urlStr string, x, y, w, h int, done func()) *exec.Cmd {
 	cmd, err := t.spawn(kind, urlStr, x, y, w, h)
 	if err != nil {
-		t.edgeFallback(kind, urlStr, x, y, w, h)
+		edge := t.edgeFallback(kind, urlStr, x, y, w, h)
+		t.mu.Lock()
+		t.edgeWin = edge
+		t.mu.Unlock()
 		if done != nil {
 			done()
 		}
@@ -452,4 +455,21 @@ func (t *tray) openMainWith(q url.Values) {
 	t.mu.Lock()
 	t.mainWin = cmd
 	t.mu.Unlock()
+}
+
+// closeWindows закрывает главное окно до остановки службы.
+// Процесс окна отдельный: выход значка сам его не завершает, и окно остаётся с текстом «нет связи со службой».
+func (t *tray) closeWindows() {
+	t.mu.Lock()
+	cmds := []*exec.Cmd{t.mainWin, t.edgeWin}
+	t.mainWin, t.edgeWin = nil, nil
+	t.mu.Unlock()
+	for _, cmd := range cmds {
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	}
+	if h := findWindow("VMVVPN"); h != 0 {
+		closeWindow(h)
+	}
 }

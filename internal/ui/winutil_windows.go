@@ -29,6 +29,7 @@ var (
 	pSetWindowLongPtrW   = user32.NewProc("SetWindowLongPtrW")
 	pGetWindowLongPtrW   = user32.NewProc("GetWindowLongPtrW")
 	pSendMessageW        = user32.NewProc("SendMessageW")
+	pPostMessageW        = user32.NewProc("PostMessageW")
 	pLoadImageW          = user32.NewProc("LoadImageW")
 	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
 	pGetDpiForMonitor    = shcore.NewProc("GetDpiForMonitor")
@@ -129,6 +130,11 @@ func findWindow(title string) uintptr {
 	t, _ := windows.UTF16PtrFromString(title)
 	h, _, _ := pFindWindowW.Call(0, uintptr(unsafe.Pointer(t)))
 	return h
+}
+
+// closeWindow просит окно закрыться, не дожидаясь его обработчика.
+func closeWindow(h uintptr) {
+	pPostMessageW.Call(h, 0x0010, 0, 0) // WM_CLOSE
 }
 
 // focusWindow выводит окно на передний план (разворачивает, если свёрнуто).
