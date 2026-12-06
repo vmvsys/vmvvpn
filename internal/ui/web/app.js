@@ -8,13 +8,20 @@
   };
 
   // ---------- форматирование ----------
-  const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
   function fmtBytes(n) {
-    const u = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']; let i = 0; let v = n || 0;
+    const u = I18N.t('units').split(',');
+    const nf = new Intl.NumberFormat(I18N.lang === 'ru' ? 'ru-RU' : 'en-US', { maximumFractionDigits: 1 });
+    let i = 0; let v = n || 0;
     while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
     return nf.format(i === 0 ? Math.round(v) : v) + '\u00a0' + u[i];
   }
-  const fmtSpeed = (n) => fmtBytes(n) + '/с';
+  const fmtSpeed = (n) => fmtBytes(n) + I18N.t('perSec');
+  let sysLang = 'en';
+  function useLang(choice) {
+    I18N.setLang(I18N.resolve(choice, sysLang));
+    if (loaded && $('server')) fillServers((state || {}).server_names, $('server').value);
+    if (state || offline) render();
+  }
 
   $('logo').innerHTML = VM.LOGO_SVG;
   $('power').innerHTML = VM.POWER_SVG;
@@ -43,21 +50,22 @@
     const p = $('power');
     p.dataset.phase = d.phase;
     p.setAttribute('aria-pressed', String(d.phase === 'on' || d.phase === 'connecting'));
-    p.setAttribute('aria-label', d.action === 'off' ? 'Выключить защиту' : d.action === 'on' ? 'Включить защиту' : d.action === 'settings' ? 'Открыть настройки' : 'Загрузка');
+    p.setAttribute('aria-label', d.action === 'off' ? I18N.t('powerOff') : d.action === 'on' ? I18N.t('powerOn') : d.action === 'settings' ? I18N.t('powerSettings') : I18N.t('powerLoading'));
     $('power-wrap').classList.toggle('busy', d.phase === 'connecting');
     $('status').dataset.phase = d.phase;
     $('status').textContent = d.title;
+    $('substatus').hidden = !d.sub;
     $('substatus').textContent = d.sub;
     const s = state || {};
     const pref = (s.preferred_server || '').trim();
     $('f-server').textContent = s.server
-      ? s.server + (pref ? '' : ' · автовыбор')
-      : (pref ? pref + ' · выбран вами' : (s.sub_url_set ? 'выберется автоматически' : '—'));
+      ? s.server + (pref ? '' : ' - ' + I18N.t('autoPick'))
+      : (pref ? pref + ' - ' + I18N.t('chosen') : (s.sub_url_set ? I18N.t('willPick') : '-'));
     const live = s.phase === 'on' && !offline;
     $('row-ipping').hidden = !live;
     if (live) {
-      $('f-ip').textContent = s.exit_ip || 'определяю…';
-      $('f-ping').textContent = s.ping_ms > 0 ? s.ping_ms + '\u00a0мс' : (s.ping_ms < 0 ? '—' : 'измеряю…');
+      $('f-ip').textContent = s.exit_ip || I18N.t('finding');
+      $('f-ping').textContent = s.ping_ms > 0 ? s.ping_ms + '\u00a0' + I18N.t('ms') : (s.ping_ms < 0 ? '-' : I18N.t('measuring'));
     }
     const stats = live && s.stats_ok;
     $('row-speed').hidden = $('row-traffic').hidden = !stats;
@@ -65,22 +73,26 @@
       $('f-down').textContent = '↓ ' + fmtSpeed(s.rx_speed); $('f-up').textContent = '↑ ' + fmtSpeed(s.tx_speed);
       $('f-rx').textContent = '↓ ' + fmtBytes(s.rx_bytes); $('f-tx').textContent = '↑ ' + fmtBytes(s.tx_bytes);
     }
-    $('modes').hidden = !(s.sub_url_set || s.enabled) || offline;
+    const showModes = !!(s.sub_url_set || s.enabled) && !offline;
+    $('modes').hidden = !showModes;
+    $('mode-gap').hidden = !showModes;
     if (!modeDlg.open) { $('mode-select').value = s.mode || 'rules'; $('mode-select').dataset.mode = s.mode || 'rules'; }
-    $('f-updated').textContent = s.sub_url_set ? VM.when(s.last_refresh) : '—';
+    $('f-updated').textContent = s.sub_url_set ? VM.when(s.last_refresh) : '-';
     $('udp-warn').hidden = !(s.phase === 'on' && s.udp === 'fail');
     $('setup-card').hidden = d.phase !== 'unconfigured';
     $('footer').textContent = s.version ? 'VMVVPN ' + s.version : '';
-    const v6 = $('ipv6'); if (v6) v6.title = s.ipv6_mode === 'block-auto' ? 'У вашего провайдера нет рабочего IPv6: он отключён автоматически' : 'Меньше сбоев в некоторых сетях';
-    $('ver').textContent = s.version ? 'версия ' + s.version : '';
+    const v6 = $('ipv6-label');
+    if (v6) v6.title = s.ipv6_mode === 'block-auto' ? I18N.t('ipv6Auto') : I18N.t('ipv6Title');
+    $('ver').textContent = s.version ? I18N.t('version') + ' ' + s.version : '';
+    renderServerMarks(s);
     if (view === 'settings') { renderRulesInfo(); renderGeo(); }
   }
 
   function renderGeo() {
     const s = state || {};
     const upd = s.geo_updated && !String(s.geo_updated).startsWith('0001');
-    let t = 'Базы geoip/geosite: ' + (upd ? 'обновлены ' + VM.when(s.geo_updated) : 'встроенные, обновятся сами');
-    if (s.geo_error) t += ' (последняя проверка не удалась)';
+    let t = I18N.t('geoBase') + (upd ? I18N.t('geoUpdated') + VM.when(s.geo_updated) : I18N.t('geoBundled'));
+    if (s.geo_error) t += I18N.t('geoErr');
     $('geo-line').textContent = t + '.';
   }
 
@@ -102,23 +114,17 @@
     }
   });
   // ---------- режим работы: выпадающий список с подтверждением ----------
-  const MODE_INFO = {
-    global: {
-      title: 'Всё через VPN?',
-      text: 'Правила вашего конфига перестанут действовать. Весь интернет, включая российские сайты, банки и госуслуги, пойдёт через VPN-сервер.\n\nЧасть сайтов и сервисов может работать медленнее или не открываться, если они блокируют зарубежные адреса. Локальная сеть останется доступна.',
-    },
-    direct: {
-      title: 'Всё напрямую?',
-      text: 'VPN перестанет защищать ваш трафик. Весь интернет пойдёт напрямую, мимо VPN-сервера, как будто VPN выключен.\n\nЗаблокированные сайты не откроются, а сайты увидят ваш настоящий адрес. Туннель останется включённым, значок покажет «включено».',
-    },
-  };
+  function modeInfo(mode) {
+    if (mode === 'global') return { title: I18N.t('modeGlobalQ'), text: I18N.t('modeGlobalText') };
+    return { title: I18N.t('modeDirectQ'), text: I18N.t('modeDirectText') };
+  }
   let pendingMode = null;
   async function applyMode(mode) {
     if (state) state.mode = mode;
     $('mode-select').dataset.mode = mode;
     try {
       await VM.api('PUT', '/settings', { mode }, 20000);
-      VM.toast({ rules: 'Режим: по правилам', global: 'Режим: всё через VPN', direct: 'Режим: всё напрямую' }[mode]);
+      VM.toast({ rules: I18N.t('toastRules'), global: I18N.t('toastGlobal'), direct: I18N.t('toastDirect') }[mode]);
     } catch (e) { VM.toast(e.message); }
     await poll();
   }
@@ -132,10 +138,10 @@
     const mode = $('mode-select').value;
     if (mode === 'rules') { applyMode('rules'); return; } // возврат к обычному режиму подтверждения не требует
     pendingMode = mode;
-    const info = MODE_INFO[mode];
+    const info = modeInfo(mode);
     $('mode-title').textContent = info.title; $('mode-title').dataset.mode = mode;
     $('mode-text').textContent = info.text;
-    $('mode-back').textContent = 'Вернуть обычную работу можно в любой момент: выберите «По правилам».';
+    $('mode-back').textContent = I18N.t('modeBack');
     if (modeDlg.showModal) modeDlg.showModal(); else modeDlg.setAttribute('open', '');
     $('mode-cancel').focus(); // по умолчанию — «Отмена», чтобы случайное нажатие Enter ничего не меняло
   });
@@ -144,21 +150,60 @@
   modeDlg.addEventListener('cancel', (e) => { e.preventDefault(); cancelMode(); }); // Esc
   $('open-settings').addEventListener('click', () => show('settings'));
   $('setup-go').addEventListener('click', () => show('settings'));
-  $('back').addEventListener('click', () => show('home'));
-  $('cancel').addEventListener('click', () => show('home'));
+  function leaveSettings() {
+    useLang((loaded && loaded.language) || '');
+    show('home');
+  }
+  $('back').addEventListener('click', leaveSettings);
+  $('cancel').addEventListener('click', leaveSettings);
 
   // ---------- настройки ----------
+  const MARK_KEY = { 'old-fp': 'markOld', 'synthetic-fp': 'markSynthetic', 'sni-ip': 'markSni', plain: 'markPlain' };
+  function markText(codes) {
+    return (codes || []).map((c) => (MARK_KEY[c] ? I18N.t(MARK_KEY[c]) : '')).filter(Boolean).join(' ');
+  }
+  function renderServerMarks(s) {
+    const ul = $('server-marks');
+    if (!ul) return;
+    const items = (s && s.profiles) || [];
+    ul.innerHTML = '';
+    ul.hidden = items.length === 0;
+    items.forEach((p) => {
+      const li = document.createElement('li');
+      if (p.level) li.className = p.level;
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = p.name || '';
+      li.appendChild(name);
+      const text = markText(p.codes);
+      if (text) {
+        const note = document.createElement('span');
+        note.className = 'note';
+        note.textContent = text;
+        li.appendChild(note);
+      }
+      ul.appendChild(li);
+    });
+  }
   function fillServers(names, selected) {
     const sel = $('server');
+    const profiles = (state && state.profiles) || [];
+    const byName = {};
+    profiles.forEach((p) => { if (p && p.name && !byName[p.name]) byName[p.name] = p; });
     sel.innerHTML = '';
-    sel.add(new Option('Автоматически', ''));
-    (names || []).forEach((n) => sel.add(new Option(n, n)));
-    if (selected && !(names || []).includes(selected)) sel.add(new Option(selected + ' (нет в списке)', selected));
+    sel.add(new Option(I18N.t('auto'), ''));
+    (names || []).forEach((n) => {
+      const opt = new Option(n, n);
+      const mark = byName[n];
+      if (mark && mark.level) opt.className = mark.level;
+      sel.add(opt);
+    });
+    if (selected && !(names || []).includes(selected)) sel.add(new Option(selected + ' (' + I18N.t('noList') + ')', selected));
     sel.value = selected || '';
   }
   function setSelect(el, value) {
     const v = String(value);
-    if (![...el.options].some((o) => o.value === v)) el.add(new Option(v + ' мин', v));
+    if (![...el.options].some((o) => o.value === v)) el.add(new Option(v + ' ' + I18N.t('min'), v));
     el.value = v;
   }
 
@@ -171,7 +216,7 @@
       [...sel.options].forEach((o) => {
         if (!o.value || !(o.value in p)) return;
         const ms = p[o.value];
-        o.textContent = o.value + ' — ' + (ms > 0 ? ms + '\u00a0мс' : 'нет ответа');
+        o.textContent = o.value + ' - ' + (ms > 0 ? ms + '\u00a0' + I18N.t('ms') : I18N.t('noReply'));
       });
     } catch (e) { /* без пинга список остаётся с именами */ }
   }
@@ -190,6 +235,8 @@
       $('kill').checked = !!loaded.kill_switch;
       $('notify').checked = !!loaded.notify;
       $('routelog').checked = !!loaded.route_log;
+      $('lang').value = loaded.language || '';
+      useLang(loaded.language || '');
       $('kill-hint').hidden = !loaded.kill_switch;
       fillServers((state || {}).server_names, loaded.preferred_server);
       pingServers(loaded.kill_switch);
@@ -211,8 +258,8 @@
     const input = $(kind === 'sub' ? 'sub-url' : 'rules-url');
     const url = input.value.trim();
     const mySeq = ++checkSeq[kind];
-    if (!url) { verdict(kind, kind === 'sub' ? { cls: 'bad', text: 'Ссылка не указана.' } : null); return; }
-    verdict(kind, { cls: 'busy', text: 'Проверяю…' });
+    if (!url) { verdict(kind, kind === 'sub' ? { cls: 'bad', text: I18N.t('linkMissing') } : null); return; }
+    verdict(kind, { cls: 'busy', text: I18N.t('checking') });
     try {
       const r = await VM.api('POST', '/check', { kind: kind === 'sub' ? 'subscription' : 'rules', url });
       if (mySeq !== checkSeq[kind]) return;
@@ -226,18 +273,18 @@
     const input = $(kind === 'sub' ? 'sub-url' : 'rules-url');
     try {
       const t = (await navigator.clipboard.readText()).trim();
-      if (!t) { verdict(kind, { cls: 'bad', text: 'В буфере обмена пусто. Скопируйте ссылку и повторите.' }); return; }
+      if (!t) { verdict(kind, { cls: 'bad', text: I18N.t('clipEmpty') }); return; }
       input.value = t;
       VM.fixUrl(input);
       check(kind);
     } catch (e) {
       input.focus();
-      verdict(kind, { cls: 'bad', text: 'Не удалось прочитать буфер. Нажмите в поле и вставьте ссылку клавишами Ctrl+V.' });
+      verdict(kind, { cls: 'bad', text: I18N.t('clipFail') });
     }
   }
   $('sub-paste').addEventListener('click', () => paste('sub'));
   $('rules-paste').addEventListener('click', () => paste('rules'));
-  ['sub-url', 'rules-url', 'sub-int', 'rules-int', 'server', 'udp', 'quic', 'ipv6', 'kill', 'notify', 'routelog'].forEach((id) => {
+  ['sub-url', 'rules-url', 'sub-int', 'rules-int', 'server', 'udp', 'quic', 'ipv6', 'kill', 'notify', 'routelog', 'lang'].forEach((id) => {
     $(id).addEventListener('input', () => { dirty = true; });
     $(id).addEventListener('change', () => { dirty = true; });
   });
@@ -258,7 +305,7 @@
   $('save').addEventListener('click', async () => {
     const btn = $('save');
     btn.disabled = true;
-    setSaveMsg('', 'Сохраняю…');
+    setSaveMsg('', I18N.t('saving'));
     VM.fixUrl($('sub-url')); VM.fixUrl($('rules-url'));
     try {
       const body = {
@@ -273,35 +320,37 @@
         kill_switch: $('kill').checked,
         notify: $('notify').checked,
         route_log: $('routelog').checked,
+        language: $('lang').value,
       };
       await VM.api('PUT', '/settings', body, 20000);
-      // проверяем, что служба действительно запомнила ссылки
       const back = await VM.api('GET', '/settings', null, 10000);
-      if ((back.subscription_url || '') !== body.subscription_url || (back.rules_url || '') !== body.rules_url) {
-        throw new Error('Служба не запомнила настройки. Откройте «Журнал» и пришлите его тому, кто настраивал VPN.');
+      if ((back.subscription_url || '') !== body.subscription_url || (back.rules_url || '') !== body.rules_url || (back.language || '') !== body.language) {
+        throw new Error(I18N.t('saveFailMem'));
       }
       dirty = false;
+      loaded = back;
+      useLang(body.language);
       await poll();
-      VM.toast(body.subscription_url ? 'Сохранено. Теперь нажмите большую кнопку, чтобы включить.' : 'Сохранено');
+      VM.toast(body.subscription_url ? I18N.t('savedOn') : I18N.t('saved'));
       // серверы и правила служба подтягивает сама сразу после сохранения (смена ссылки запускает обновление)
       show('home');
     } catch (e) {
-      setSaveMsg('bad', 'Не сохранено: ' + e.message);
+      setSaveMsg('bad', I18N.t('notSaved') + e.message);
     } finally { btn.disabled = false; }
   });
 
   // ---------- обновление и правила ----------
   $('refresh').addEventListener('click', async () => {
     const btn = $('refresh'); const out = $('refresh-result');
-    btn.disabled = true; out.hidden = false; out.textContent = 'Обновляю…';
+    btn.disabled = true; out.hidden = false; out.textContent = I18N.t('refreshing');
     try {
       // сначала сохраняем ссылки, если их изменили
       await VM.api('PUT', '/settings', { subscription_url: $('sub-url').value.trim(), rules_url: $('rules-url').value.trim() }, 20000);
       const r = await VM.api('POST', '/refresh', {}, 240000);
       const lines = [];
-      lines.push(r.sub_ok ? 'Подписка: серверов — ' + r.servers : 'Подписка не обновилась: ' + (r.sub_error || 'причина неизвестна'));
-      lines.push(r.geo_ok ? (r.geo_changed ? 'Базы geoip/geosite обновлены (туннель перезапущен)' : 'Базы geoip/geosite: уже свежие') : 'Базы geoip/geosite не обновились: ' + (r.geo_error || 'причина неизвестна'));
-      if (r.rules_set) lines.push(r.rules_ok ? 'Правила: ' + (r.rules_summary || 'обновлены') + (r.rules_changed ? ' (туннель перезапущен)' : ' (без изменений)') : r.rules_error);
+      lines.push(r.sub_ok ? I18N.t('subLineOk') + r.servers : I18N.t('subLineBad') + (r.sub_error || I18N.t('unknown')));
+      lines.push(r.geo_ok ? (r.geo_changed ? I18N.t('geoChanged') : I18N.t('geoFresh')) : I18N.t('geoBad') + (r.geo_error || I18N.t('unknown')));
+      if (r.rules_set) lines.push(r.rules_ok ? I18N.t('rulesWord') + (r.rules_summary || I18N.t('rulesUpdated')) + (r.rules_changed ? I18N.t('rulesRestart') : I18N.t('rulesSame')) : r.rules_error);
       out.textContent = lines.join('\n');
       await poll();
     } catch (e) { out.textContent = e.message; } finally { btn.disabled = false; }
@@ -312,20 +361,20 @@
     const det = $('rules-details');
     if (!r || !r.url_set) { det.hidden = true; return; }
     det.hidden = false;
-    let sum = 'Правила: ' + (r.summary || (r.last_error ? 'не применены' : 'ещё не загружены'));
-    $('rules-summary').textContent = sum + (r.issues && r.issues.length ? ' — показать подробности' : '');
+    let sum = I18N.t('rulesWord') + (r.summary || (r.last_error ? I18N.t('rulesNone') : I18N.t('rulesNotLoaded')));
+    $('rules-summary').textContent = sum + (r.issues && r.issues.length ? I18N.t('rulesShow') : '');
     const ul = $('issues'); ul.innerHTML = '';
     const head = [];
-    if (r.last_ok && !String(r.last_ok).startsWith('0001')) head.push('Загружены: ' + VM.when(r.last_ok));
+    if (r.last_ok && !String(r.last_ok).startsWith('0001')) head.push(I18N.t('loadedAt') + VM.when(r.last_ok));
     if (r.last_error) head.push(r.last_error);
     (r.notes || []).forEach((n) => head.push(n));
     head.forEach((t) => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
     (r.issues || []).forEach((i) => {
       const li = document.createElement('li');
       const b = document.createElement('b');
-      b.textContent = (i.source ? 'список, ' : '') + 'строка ' + i.line + ': ';
+      b.textContent = (i.source ? I18N.t('listWord') : '') + I18N.t('lineWord') + i.line + ': ';
       li.appendChild(b);
-      li.appendChild(document.createTextNode(i.text + ' — ' + i.reason + (i.kind === 'approx' ? ' (приближённо)' : i.kind === 'noop' ? ' (не требуется)' : '')));
+      li.appendChild(document.createTextNode(i.text + ' - ' + i.reason + (i.kind === 'approx' ? I18N.t('approx') : i.kind === 'noop' ? I18N.t('noop') : '')));
       ul.appendChild(li);
     });
   }
@@ -334,10 +383,10 @@
   const dlg = $('log-dlg');
   let logFile = 'vmvvpn';
   async function loadLog() {
-    $('log-text').textContent = 'Загрузка…';
+    $('log-text').textContent = I18N.t('logLoading');
     try {
       const q = '/log?lines=300' + (logFile === 'xray' ? '&file=xray' : '');
-      $('log-text').textContent = (await VM.api('GET', q)) || 'Журнал пока пуст.';
+      $('log-text').textContent = (await VM.api('GET', q)) || I18N.t('logEmpty');
       const p = $('log-text'); p.scrollTop = p.scrollHeight;
     } catch (e) { $('log-text').textContent = e.message; }
   }
@@ -355,24 +404,24 @@
   }
   function ago(iso) {
     const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-    if (s < 60) return s + '\u00a0с назад';
-    if (s < 3600) return Math.round(s / 60) + '\u00a0мин назад';
-    if (s < 86400) return Math.round(s / 3600) + '\u00a0ч назад';
-    return Math.round(s / 86400) + '\u00a0дн назад';
+    if (s < 60) return s + '\u00a0' + I18N.t('secAgo');
+    if (s < 3600) return Math.round(s / 60) + '\u00a0' + I18N.t('minAgo');
+    if (s < 86400) return Math.round(s / 3600) + '\u00a0' + I18N.t('hrAgo');
+    return Math.round(s / 86400) + '\u00a0' + I18N.t('dayAgo');
   }
-  const OUTL = { proxy: 'Через VPN', direct: 'Напрямую', block: 'Заблокирован' };
+  function outLabel(kind) {
+    return { proxy: I18N.t('viaVpn'), direct: I18N.t('direct'), block: I18N.t('blocked') }[kind] || kind;
+  }
   async function loadRoutes() {
     try {
       const r = await VM.api('GET', '/routes?limit=300');
       const f = $('routes-filter').value.trim().toLowerCase();
       const body = $('routes-body'); body.innerHTML = '';
-      $('routes-note').textContent = r.enabled
-        ? 'Последние обращения: хранятся не дольше недели и не больше 1500 сайтов. Адрес без имени — соединение без определённого названия сайта.'
-        : 'Журнал маршрутов выключен: включите его в настройках («Дополнительно»).';
+      $('routes-note').textContent = r.enabled ? I18N.t('routesOn') : I18N.t('routesOff');
       const items = (r.items || []).filter((e) => !f || e.host.includes(f));
       if (!items.length) {
         const tr = document.createElement('tr'); const td = document.createElement('td');
-        td.colSpan = 4; td.className = 'routes-empty'; td.textContent = r.enabled ? 'Пока записей нет.' : '';
+        td.colSpan = 4; td.className = 'routes-empty'; td.textContent = r.enabled ? I18N.t('routesEmpty') : '';
         tr.appendChild(td); body.appendChild(tr); return;
       }
       for (const e of items) {
@@ -380,7 +429,7 @@
         const cells = [e.host + (e.port && e.port !== 443 ? ':' + e.port : ''), null, String(e.count), ago(e.last)];
         cells.forEach((t, i) => {
           const td = document.createElement('td');
-          if (i === 1) { const s = document.createElement('span'); s.className = 'out ' + e.outbound; s.textContent = OUTL[e.outbound] || e.outbound; td.appendChild(s); }
+          if (i === 1) { const s = document.createElement('span'); s.className = 'out ' + e.outbound; s.textContent = outLabel(e.outbound); td.appendChild(s); }
           else { td.textContent = t; if (i === 2) td.className = 'num'; }
           tr.appendChild(td);
         });
@@ -391,7 +440,7 @@
   $('tab-routes').addEventListener('click', () => pickTab('routes'));
   $('routes-filter').addEventListener('input', loadRoutes);
   $('routes-clear').addEventListener('click', async () => {
-    try { await VM.api('POST', '/routes/clear', {}); VM.toast('Журнал маршрутов очищен'); loadRoutes(); } catch (e) { VM.toast(e.message); }
+    try { await VM.api('POST', '/routes/clear', {}); VM.toast(I18N.t('routesCleared')); loadRoutes(); } catch (e) { VM.toast(e.message); }
   });
   $('open-log').addEventListener('click', () => { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); $('diag-msg').hidden = true; pickTab('vmvvpn'); });
   $('tab-svc').addEventListener('click', () => pickTab('vmvvpn'));
@@ -400,31 +449,33 @@
   dlg.addEventListener('close', () => clearInterval(routesTimer));
   $('log-refresh').addEventListener('click', () => (logFile === 'routes' ? loadRoutes() : loadLog()));
   $('log-copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText($('log-text').textContent); VM.toast('Скопировано'); } catch (e) { VM.toast('Не удалось скопировать'); }
+    try { await navigator.clipboard.writeText($('log-text').textContent); VM.toast(I18N.t('copied')); } catch (e) { VM.toast(I18N.t('copyFail')); }
   });
   $('diag-save').addEventListener('click', async () => {
     const btn = $('diag-save'); const m = $('diag-msg');
-    btn.disabled = true; m.hidden = false; m.className = 'diag-msg'; m.textContent = 'Собираю диагностику, это займёт до полминуты…';
+    btn.disabled = true; m.hidden = false; m.className = 'diag-msg'; m.textContent = I18N.t('diagBusy');
     try {
       const r = await VM.api('POST', '/ui/diagnose', {}, 120000);
-      m.className = 'diag-msg ok'; m.textContent = 'Готово. Файл на рабочем столе: ' + r.path + ' — пришлите его тому, кто настраивал VPN.';
-    } catch (e) { m.className = 'diag-msg bad'; m.textContent = 'Не получилось: ' + e.message; }
+      m.className = 'diag-msg ok'; m.textContent = I18N.t('diagOk') + r.path + I18N.t('diagSend');
+    } catch (e) { m.className = 'diag-msg bad'; m.textContent = I18N.t('diagFail') + e.message; }
     finally { btn.disabled = false; }
   });
 
   // ---------- проверка правил ----------
   const rdlg = $('rule-dlg');
-  const OUT = { proxy: 'Через VPN', direct: 'Напрямую, мимо VPN', block: 'Блокируется' };
+  function explainOut(kind) {
+    return { proxy: I18N.t('viaVpn'), direct: I18N.t('directBypass'), block: I18N.t('blocked') }[kind] || kind;
+  }
   async function explain() {
     const input = $('rule-input').value.trim();
     const v = $('rule-verdict'); const t = $('rule-text');
     if (!input) { $('rule-input').focus(); return; }
     $('rule-go').disabled = true;
-    v.hidden = false; v.dataset.out = ''; v.textContent = 'Проверяю…'; t.hidden = true;
+    v.hidden = false; v.dataset.out = ''; v.textContent = I18N.t('checking'); t.hidden = true;
     try {
       const r = await VM.api('POST', '/explain', { input }, 30000);
       v.dataset.out = r.outcome;
-      v.textContent = OUT[r.outcome] || r.outcome;
+      v.textContent = explainOut(r.outcome);
       t.hidden = false; t.textContent = r.text;
     } catch (e) {
       v.dataset.out = 'error'; v.textContent = e.message; t.hidden = true;
@@ -449,11 +500,16 @@
   $('text-smaller').addEventListener('click', () => bumpText(-0.1));
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && view === 'settings' && !dlg.open && !rdlg.open) show('home');
+    if (e.key === 'Escape' && view === 'settings' && !dlg.open && !rdlg.open && !modeDlg.open) leaveSettings();
   });
+  $('lang').addEventListener('change', () => useLang($('lang').value));
 
   // ---------- старт ----------
-  VM.loadEnv().then(async () => {
+  VM.loadEnv().then(async (env) => {
+    sysLang = (env && env.uiLanguage) || 'en';
+    let choice = '';
+    try { choice = ((await VM.api('GET', '/settings')) || {}).language || ''; } catch (e) { /* язык Windows, пока настройки недоступны */ }
+    useLang(choice);
     await poll();
     const want = VM.q.get('view');
     show(want === 'settings' || (state && !state.sub_url_set && !state.enabled && want !== 'home' && VM.q.get('state') == null) ? 'settings' : 'home');

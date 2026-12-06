@@ -74,14 +74,17 @@ func (g *Guard) loadServers(ctx context.Context, s settings.Settings, mode fetch
 func (g *Guard) setServers(servers []sub.Server) {
 	g.srvList.Store(append([]sub.Server(nil), servers...))
 	names := make([]string, 0, len(servers))
+	profiles := make([]ProfileStatus, 0, len(servers))
 	for _, s := range servers {
 		n := s.Remark
 		if n == "" {
 			n = s.Address
 		}
 		names = append(names, n)
+		mark := sub.Classify(s)
+		profiles = append(profiles, ProfileStatus{Name: n, Level: mark.Level, Codes: mark.Codes})
 	}
-	g.update(func(st *State) { st.Servers, st.Names = len(servers), names })
+	g.update(func(st *State) { st.Servers, st.Names, st.Profiles = len(servers), names, profiles })
 }
 
 func (g *Guard) fetchAndCache(ctx context.Context, s settings.Settings, cache string) ([]sub.Server, error) {

@@ -3,8 +3,20 @@
 package ui
 
 import (
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+var getUserDefaultUILanguage = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage")
+
+// WindowsUILanguage - ru, если язык интерфейса Windows русский, иначе en.
+func WindowsUILanguage() string {
+	r, _, _ := getUserDefaultUILanguage.Call()
+	if uint16(r)&0x3ff == 0x19 {
+		return "ru"
+	}
+	return "en"
+}
 
 func regDword(root registry.Key, path, name string) (uint32, bool) {
 	k, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
@@ -33,5 +45,7 @@ func SystemEnv() Env {
 	if v, ok := regDword(registry.CURRENT_USER, `Software\Microsoft\Accessibility`, "TextScaleFactor"); ok && v >= 100 && v <= 225 {
 		scale = float64(v) / 100
 	}
-	return NewEnv(r, g, b, scale, SystemDark())
+	env := NewEnv(r, g, b, scale, SystemDark())
+	env.UILanguage = WindowsUILanguage()
+	return env
 }

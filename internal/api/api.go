@@ -49,6 +49,7 @@ type SettingsView struct {
 	KillSwitch          bool   `json:"kill_switch"`
 	Notify              bool   `json:"notify"`
 	RouteLog            bool   `json:"route_log"`
+	Language            string `json:"language"`
 }
 
 func viewOf(s settings.Settings) SettingsView {
@@ -57,6 +58,7 @@ func viewOf(s settings.Settings) SettingsView {
 		RefreshMinutes: s.RefreshMinutes, RulesRefreshMinutes: s.RulesRefreshMinutes,
 		PreferredServer: s.PreferredServer, UDPMode: s.UDPMode, BlockQUIC: s.BlockQUIC, IPv6: s.IPv6,
 		Mode: s.Mode, KillSwitch: s.KillSwitch, Notify: s.Notify, RouteLog: s.RouteLog,
+		Language: s.Language,
 	}
 }
 
@@ -74,6 +76,50 @@ type settingsPatch struct {
 	KillSwitch          *bool   `json:"kill_switch"`
 	Notify              *bool   `json:"notify"`
 	RouteLog            *bool   `json:"route_log"`
+	Language            *string `json:"language"`
+}
+
+func applySettingsPatch(s settings.Settings, p settingsPatch) settings.Settings {
+	if p.SubscriptionURL != nil {
+		s.SubscriptionURL = settings.NormalizeURL(*p.SubscriptionURL)
+	}
+	if p.RulesURL != nil {
+		s.RulesURL = settings.NormalizeURL(*p.RulesURL)
+	}
+	if p.RefreshMinutes != nil {
+		s.RefreshMinutes = *p.RefreshMinutes
+	}
+	if p.RulesRefreshMinutes != nil {
+		s.RulesRefreshMinutes = *p.RulesRefreshMinutes
+	}
+	if p.PreferredServer != nil {
+		s.PreferredServer = strings.TrimSpace(*p.PreferredServer)
+	}
+	if p.UDPMode != nil {
+		s.UDPMode = *p.UDPMode
+	}
+	if p.BlockQUIC != nil {
+		s.BlockQUIC = *p.BlockQUIC
+	}
+	if p.IPv6 != nil {
+		s.IPv6 = *p.IPv6
+	}
+	if p.Mode != nil {
+		s.Mode = *p.Mode
+	}
+	if p.KillSwitch != nil {
+		s.KillSwitch = *p.KillSwitch
+	}
+	if p.Notify != nil {
+		s.Notify = *p.Notify
+	}
+	if p.RouteLog != nil {
+		s.RouteLog = *p.RouteLog
+	}
+	if p.Language != nil {
+		s.Language = *p.Language
+	}
+	return s
 }
 
 // CheckResult — результат проверки ссылки «на месте».
@@ -105,43 +151,7 @@ func Handler(b Backend, version string) http.Handler {
 			fail(w, 400, "не удалось разобрать запрос")
 			return
 		}
-		s := b.Settings()
-		if p.SubscriptionURL != nil {
-			s.SubscriptionURL = settings.NormalizeURL(*p.SubscriptionURL)
-		}
-		if p.RulesURL != nil {
-			s.RulesURL = settings.NormalizeURL(*p.RulesURL)
-		}
-		if p.RefreshMinutes != nil {
-			s.RefreshMinutes = *p.RefreshMinutes
-		}
-		if p.RulesRefreshMinutes != nil {
-			s.RulesRefreshMinutes = *p.RulesRefreshMinutes
-		}
-		if p.PreferredServer != nil {
-			s.PreferredServer = strings.TrimSpace(*p.PreferredServer)
-		}
-		if p.UDPMode != nil {
-			s.UDPMode = *p.UDPMode
-		}
-		if p.BlockQUIC != nil {
-			s.BlockQUIC = *p.BlockQUIC
-		}
-		if p.IPv6 != nil {
-			s.IPv6 = *p.IPv6
-		}
-		if p.Mode != nil {
-			s.Mode = *p.Mode
-		}
-		if p.KillSwitch != nil {
-			s.KillSwitch = *p.KillSwitch
-		}
-		if p.Notify != nil {
-			s.Notify = *p.Notify
-		}
-		if p.RouteLog != nil {
-			s.RouteLog = *p.RouteLog
-		}
+		s := applySettingsPatch(b.Settings(), p)
 		if err := b.SaveSettings(s); err != nil {
 			fail(w, 400, err.Error())
 			return

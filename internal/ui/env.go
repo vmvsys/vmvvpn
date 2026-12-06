@@ -12,6 +12,7 @@ type Env struct {
 	SystemDark   bool    `json:"systemDark"`
 	Version      string  `json:"version"`
 	Platform     string  `json:"platform"`
+	UILanguage   string  `json:"uiLanguage"` // язык интерфейса Windows: ru или en
 }
 
 func lum(r, g, b uint8) float64 {
