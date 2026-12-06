@@ -84,7 +84,6 @@
     const v6 = $('ipv6-label');
     if (v6) v6.title = s.ipv6_mode === 'block-auto' ? I18N.t('ipv6Auto') : I18N.t('ipv6Title');
     $('ver').textContent = s.version ? I18N.t('version') + ' ' + s.version : '';
-    renderServerMarks(s);
     if (view === 'settings') { renderRulesInfo(); renderGeo(); }
   }
 
@@ -159,43 +158,39 @@
 
   // ---------- настройки ----------
   const MARK_KEY = { 'old-fp': 'markOld', 'synthetic-fp': 'markSynthetic', 'sni-ip': 'markSni', plain: 'markPlain' };
+  const MARK_COLOR = { ok: '--ok', warn: '--warn', bad: '--err' };
+  let serverPings = null;
+  function rulesCounts(applied, approx, skipped, notNeeded) {
+    let s = I18N.t('rulesApplied') + (applied || 0);
+    if (approx > 0) s += I18N.t('rulesApprox') + approx;
+    s += I18N.t('rulesSkipped') + (skipped || 0);
+    if (notNeeded > 0) s += I18N.t('rulesIdle') + notNeeded;
+    return s;
+  }
   function markText(codes) {
     return (codes || []).map((c) => (MARK_KEY[c] ? I18N.t(MARK_KEY[c]) : '')).filter(Boolean).join(' ');
   }
-  function renderServerMarks(s) {
-    const ul = $('server-marks');
-    if (!ul) return;
-    const items = (s && s.profiles) || [];
-    ul.innerHTML = '';
-    ul.hidden = items.length === 0;
-    items.forEach((p) => {
-      const li = document.createElement('li');
-      if (p.level) li.className = p.level;
-      const name = document.createElement('span');
-      name.className = 'name';
-      name.textContent = p.name || '';
-      li.appendChild(name);
-      const text = markText(p.codes);
-      if (text) {
-        const note = document.createElement('span');
-        note.className = 'note';
-        note.textContent = text;
-        li.appendChild(note);
-      }
-      ul.appendChild(li);
-    });
+  function serverOptionLabel(name) {
+    if (!serverPings || !(name in serverPings)) return name;
+    const ms = serverPings[name];
+    return name + ' - ' + (ms > 0 ? ms + '\u00a0' + I18N.t('ms') : I18N.t('noReply'));
+  }
+  function paintOption(opt, mark) {
+    if (!mark || !MARK_COLOR[mark.level]) return;
+    opt.className = mark.level;
+    const color = getComputedStyle(document.documentElement).getPropertyValue(MARK_COLOR[mark.level]).trim();
+    if (color) opt.style.color = color;
+    const text = markText(mark.codes);
+    if (text) opt.title = text;
   }
   function fillServers(names, selected) {
     const sel = $('server');
     const profiles = (state && state.profiles) || [];
-    const byName = {};
-    profiles.forEach((p) => { if (p && p.name && !byName[p.name]) byName[p.name] = p; });
     sel.innerHTML = '';
     sel.add(new Option(I18N.t('auto'), ''));
-    (names || []).forEach((n) => {
-      const opt = new Option(n, n);
-      const mark = byName[n];
-      if (mark && mark.level) opt.className = mark.level;
+    (names || []).forEach((n, i) => {
+      const opt = new Option(serverOptionLabel(n), n);
+      paintOption(opt, profiles[i]);
       sel.add(opt);
     });
     if (selected && !(names || []).includes(selected)) sel.add(new Option(selected + ' (' + I18N.t('noList') + ')', selected));
@@ -211,13 +206,8 @@
   async function pingServers(killSwitch) {
     if (killSwitch) return;
     try {
-      const p = await VM.api('POST', '/ping', {}, 20000);
-      const sel = $('server');
-      [...sel.options].forEach((o) => {
-        if (!o.value || !(o.value in p)) return;
-        const ms = p[o.value];
-        o.textContent = o.value + ' - ' + (ms > 0 ? ms + '\u00a0' + I18N.t('ms') : I18N.t('noReply'));
-      });
+      serverPings = await VM.api('POST', '/ping', {}, 20000);
+      fillServers((state || {}).server_names, $('server').value);
     } catch (e) { /* без пинга список остаётся с именами */ }
   }
 
@@ -228,7 +218,6 @@
       $('sub-url').value = loaded.subscription_url || '';
       $('rules-url').value = loaded.rules_url || '';
       setSelect($('sub-int'), loaded.refresh_minutes);
-      setSelect($('rules-int'), loaded.rules_refresh_minutes);
       $('udp').value = loaded.udp_mode || '';
       $('quic').checked = !!loaded.block_quic;
       $('ipv6').checked = loaded.ipv6 === 'block';
@@ -284,7 +273,7 @@
   }
   $('sub-paste').addEventListener('click', () => paste('sub'));
   $('rules-paste').addEventListener('click', () => paste('rules'));
-  ['sub-url', 'rules-url', 'sub-int', 'rules-int', 'server', 'udp', 'quic', 'ipv6', 'kill', 'notify', 'routelog', 'lang'].forEach((id) => {
+  ['sub-url', 'rules-url', 'sub-int', 'server', 'udp', 'quic', 'ipv6', 'kill', 'notify', 'routelog', 'lang'].forEach((id) => {
     $(id).addEventListener('input', () => { dirty = true; });
     $(id).addEventListener('change', () => { dirty = true; });
   });
@@ -312,7 +301,7 @@
         subscription_url: $('sub-url').value.trim(),
         rules_url: $('rules-url').value.trim(),
         refresh_minutes: parseInt($('sub-int').value, 10) || 360,
-        rules_refresh_minutes: parseInt($('rules-int').value, 10) || 60,
+        rules_refresh_minutes: parseInt($('sub-int').value, 10) || 360,
         preferred_server: $('server').value,
         udp_mode: $('udp').value,
         block_quic: $('quic').checked,
@@ -350,7 +339,7 @@
       const lines = [];
       lines.push(r.sub_ok ? I18N.t('subLineOk') + r.servers : I18N.t('subLineBad') + (r.sub_error || I18N.t('unknown')));
       lines.push(r.geo_ok ? (r.geo_changed ? I18N.t('geoChanged') : I18N.t('geoFresh')) : I18N.t('geoBad') + (r.geo_error || I18N.t('unknown')));
-      if (r.rules_set) lines.push(r.rules_ok ? I18N.t('rulesWord') + (r.rules_summary || I18N.t('rulesUpdated')) + (r.rules_changed ? I18N.t('rulesRestart') : I18N.t('rulesSame')) : r.rules_error);
+      if (r.rules_set) lines.push(r.rules_ok ? I18N.t('rulesWord') + (typeof r.rules_applied === 'number' ? rulesCounts(r.rules_applied, r.rules_approx, r.rules_skipped, r.rules_not_needed) : I18N.t('rulesUpdated')) + (r.rules_changed ? I18N.t('rulesRestart') : I18N.t('rulesSame')) : r.rules_error);
       out.textContent = lines.join('\n');
       await poll();
     } catch (e) { out.textContent = e.message; } finally { btn.disabled = false; }
@@ -361,7 +350,8 @@
     const det = $('rules-details');
     if (!r || !r.url_set) { det.hidden = true; return; }
     det.hidden = false;
-    let sum = I18N.t('rulesWord') + (r.summary || (r.last_error ? I18N.t('rulesNone') : I18N.t('rulesNotLoaded')));
+    const counts = (r.summary || r.active) ? rulesCounts(r.applied || 0, r.approx || 0, r.skipped || 0, r.not_needed || 0) : (r.last_error ? I18N.t('rulesNone') : I18N.t('rulesNotLoaded'));
+    let sum = I18N.t('rulesWord') + counts;
     $('rules-summary').textContent = sum + (r.issues && r.issues.length ? I18N.t('rulesShow') : '');
     const ul = $('issues'); ul.innerHTML = '';
     const head = [];

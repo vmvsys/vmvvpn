@@ -3,7 +3,7 @@
   "rules_url": "",
   "enabled": false,
   "refresh_minutes": 360,
-  "rules_refresh_minutes": 60,
+  "rules_refresh_minutes": 360,
   "preferred_server": "",
   "udp_mode": "",
   "bypass_ru": true,
