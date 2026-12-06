@@ -27,11 +27,12 @@ type State struct {
 	UDP      string `json:"udp"`      // "", "ok", "fail": результат проверки UDP (STUN) через туннель
 	Attempts int    `json:"attempts"` // сколько подряд неудачных попыток подключения (0 — всё хорошо)
 
-	Server  string   `json:"server"` // имя текущего сервера
-	Address string   `json:"address"`
-	Servers int      `json:"servers"`
-	Names   []string `json:"server_names,omitempty"` // для выбора сервера в окне
-	PID     int      `json:"xray_pid"`
+	Server   string          `json:"server"` // имя текущего сервера
+	Address  string          `json:"address"`
+	Servers  int             `json:"servers"`
+	Names    []string        `json:"server_names,omitempty"` // для выбора сервера в окне
+	Profiles []ProfileStatus `json:"profiles,omitempty"`     // каждый загруженный профиль и его отметка
+	PID      int             `json:"xray_pid"`
 
 	Since        time.Time    `json:"since"`
 	LastRefresh  time.Time    `json:"last_refresh"` // последнее удачное обновление подписки
@@ -56,6 +57,13 @@ type State struct {
 	PingMS       int          `json:"ping_ms"`   // пинг до VPN-сервера, мс (0 — ещё не измерен, -1 — нет ответа)
 }
 
+// ProfileStatus - имя профиля из подписки и оценка Classify. Профиль остаётся в списке при любом Level.
+type ProfileStatus struct {
+	Name  string   `json:"name"`
+	Level string   `json:"level,omitempty"`
+	Codes []string `json:"codes,omitempty"`
+}
+
 func (g *Guard) update(f func(st *State)) {
 	g.mu.Lock()
 	f(&g.state)
@@ -74,6 +82,7 @@ func (g *Guard) Snapshot() State {
 	g.mu.Lock()
 	st := g.state
 	st.Names = append([]string(nil), g.state.Names...)
+	st.Profiles = append([]ProfileStatus(nil), g.state.Profiles...)
 	g.mu.Unlock()
 	st.Rules = g.rules.Status()
 	return st

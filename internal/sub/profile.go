@@ -1,0 +1,85 @@
+package sub
+
+import (
+	"net"
+	"strings"
+)
+
+// Уровни отметки профиля в списке серверов.
+const (
+	MarkOK   = "ok"   // зелёный
+	MarkWarn = "warn" // жёлтый
+	MarkBad  = "bad"  // красный
+)
+
+// Коды замечаний. Текст для них живёт в каталоге окна.
+const (
+	CodePlain     = "plain"        // security пустой или none
+	CodeSynthetic = "synthetic-fp" // fp=random или randomized
+	CodeSNIIP     = "sni-ip"       // REALITY, пустой sni, хост - IP
+	CodeOldFP     = "old-fp"       // REALITY, fp=ios или qq
+)
+
+// Mark - цвет профиля и коды замечаний. Пустой Level значит, что ни один известный случай не подошёл.
+type Mark struct {
+	Level string
+	Codes []string
+}
+
+// Classify оценивает загруженный профиль. Профиль не скрывается: вызывающий показывает его в любом случае.
+// Пустой fp считается chrome. Пустой sni у REALITY с доменным хостом не отмечается: serverName уже берётся из этого хоста.
+func Classify(s Server) Mark {
+	sec := strings.ToLower(strings.TrimSpace(s.Security))
+	fp := strings.ToLower(strings.TrimSpace(s.Finger))
+	if fp == "" {
+		fp = "chrome"
+	}
+	var codes []string
+	if sec == "" || sec == "none" {
+		codes = append(codes, CodePlain)
+	}
+	if fp == "random" || fp == "randomized" {
+		codes = append(codes, CodeSynthetic)
+	}
+	if sec == "reality" && strings.TrimSpace(s.SNI) == "" && isIPAddress(s.Address) {
+		codes = append(codes, CodeSNIIP)
+	}
+	if sec == "reality" && (fp == "ios" || fp == "qq") {
+		codes = append(codes, CodeOldFP)
+	}
+	if len(codes) > 0 {
+		level := MarkWarn
+		for _, c := range codes {
+			if c != CodeOldFP {
+				level = MarkBad
+				break
+			}
+		}
+		return Mark{Level: level, Codes: codes}
+	}
+	if sec == "reality" && goodFinger(fp) && realityNameOK(s) {
+		return Mark{Level: MarkOK}
+	}
+	return Mark{}
+}
+
+func goodFinger(fp string) bool {
+	switch fp {
+	case "chrome", "firefox", "safari":
+		return true
+	}
+	return false
+}
+
+// realityNameOK: явный sni (сюда же попадает peer) или доменный хост, из которого serverName уже заполняется.
+func realityNameOK(s Server) bool {
+	if strings.TrimSpace(s.SNI) != "" {
+		return true
+	}
+	addr := strings.TrimSpace(s.Address)
+	return addr != "" && !isIPAddress(addr)
+}
+
+func isIPAddress(s string) bool {
+	return net.ParseIP(strings.Trim(strings.TrimSpace(s), "[]")) != nil
+}

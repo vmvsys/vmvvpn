@@ -84,6 +84,7 @@
     const v6 = $('ipv6-label');
     if (v6) v6.title = s.ipv6_mode === 'block-auto' ? I18N.t('ipv6Auto') : I18N.t('ipv6Title');
     $('ver').textContent = s.version ? I18N.t('version') + ' ' + s.version : '';
+    renderServerMarks(s);
     if (view === 'settings') { renderRulesInfo(); renderGeo(); }
   }
 
@@ -157,11 +158,46 @@
   $('cancel').addEventListener('click', leaveSettings);
 
   // ---------- настройки ----------
+  const MARK_KEY = { 'old-fp': 'markOld', 'synthetic-fp': 'markSynthetic', 'sni-ip': 'markSni', plain: 'markPlain' };
+  function markText(codes) {
+    return (codes || []).map((c) => (MARK_KEY[c] ? I18N.t(MARK_KEY[c]) : '')).filter(Boolean).join(' ');
+  }
+  function renderServerMarks(s) {
+    const ul = $('server-marks');
+    if (!ul) return;
+    const items = (s && s.profiles) || [];
+    ul.innerHTML = '';
+    ul.hidden = items.length === 0;
+    items.forEach((p) => {
+      const li = document.createElement('li');
+      if (p.level) li.className = p.level;
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = p.name || '';
+      li.appendChild(name);
+      const text = markText(p.codes);
+      if (text) {
+        const note = document.createElement('span');
+        note.className = 'note';
+        note.textContent = text;
+        li.appendChild(note);
+      }
+      ul.appendChild(li);
+    });
+  }
   function fillServers(names, selected) {
     const sel = $('server');
+    const profiles = (state && state.profiles) || [];
+    const byName = {};
+    profiles.forEach((p) => { if (p && p.name && !byName[p.name]) byName[p.name] = p; });
     sel.innerHTML = '';
     sel.add(new Option(I18N.t('auto'), ''));
-    (names || []).forEach((n) => sel.add(new Option(n, n)));
+    (names || []).forEach((n) => {
+      const opt = new Option(n, n);
+      const mark = byName[n];
+      if (mark && mark.level) opt.className = mark.level;
+      sel.add(opt);
+    });
     if (selected && !(names || []).includes(selected)) sel.add(new Option(selected + ' (' + I18N.t('noList') + ')', selected));
     sel.value = selected || '';
   }

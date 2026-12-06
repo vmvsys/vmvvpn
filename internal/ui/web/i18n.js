@@ -176,7 +176,11 @@
     geoErr: ' (the last check failed)',
     svcSlow: 'The VMVVPN service is not answering',
     svcDown: 'The VMVVPN service is not answering',
-    errWord: 'Error '
+    errWord: 'Error ',
+    markOld: 'This fingerprint is old and has no X25519MLKEM768. The link should use chrome, firefox, or safari.',
+    markSynthetic: 'This fingerprint is synthetic, not a browser. Set chrome, firefox, or safari.',
+    markSni: 'ClientHello has no SNI. Set sni to the real site name.',
+    markPlain: 'Plain VLESS, no Reality.'
   };
   const ru = {
     settings: 'Настройки',
@@ -354,6 +358,10 @@
     svcSlow: 'Служба VMVVPN долго не отвечает',
     svcDown: 'Служба VMVVPN не отвечает',
     errWord: 'Ошибка ',
+    markOld: 'Этот отпечаток устарел и не содержит X25519MLKEM768. В ссылке укажите chrome, firefox или safari.',
+    markSynthetic: 'Этот отпечаток синтетический, это не браузер. Укажите chrome, firefox или safari.',
+    markSni: 'В ClientHello нет SNI. Укажите в sni настоящее имя сайта.',
+    markPlain: 'Обычный VLESS, без Reality.',
     months: 'января,февраля,марта,апреля,мая,июня,июля,августа,сентября,октября,ноября,декабря',
     units: 'Б,КБ,МБ,ГБ,ТБ'
   };
