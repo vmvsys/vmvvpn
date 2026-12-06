@@ -19,17 +19,19 @@ func TestResolveLanguage(t *testing.T) {
 
 func TestQuitStopsThenExits(t *testing.T) {
 	var order []string
-	Quit(func() error {
+	Quit(func() {
+		order = append(order, "close")
+	}, func() error {
 		order = append(order, "stop")
 		return nil
 	}, func(int) {
 		order = append(order, "exit")
 	})
-	if len(order) != 2 || order[0] != "stop" || order[1] != "exit" {
+	if len(order) != 3 || order[0] != "close" || order[1] != "stop" || order[2] != "exit" {
 		t.Fatalf("%v", order)
 	}
 	exited := -1
-	Quit(func() error { return errors.New("stop failed") }, func(code int) { exited = code })
+	Quit(nil, func() error { return errors.New("stop failed") }, func(code int) { exited = code })
 	if exited != 0 {
 		t.Fatalf("exit %d", exited)
 	}

@@ -20,10 +20,16 @@ func ResolveLanguage(choice, system string) string {
 	return "en"
 }
 
-// Quit останавливает службы и завершает процесс.
+// Quit закрывает окна, останавливает службу и завершает процесс.
+// Окно закрывается до stop: иначе оно остаётся на экране «нет связи со службой».
 // exit вызывается после stop, даже если stop вернул ошибку.
-func Quit(stop func() error, exit func(int)) {
-	_ = stop()
+func Quit(close func(), stop func() error, exit func(int)) {
+	if close != nil {
+		close()
+	}
+	if stop != nil {
+		_ = stop()
+	}
 	exit(0)
 }
 
