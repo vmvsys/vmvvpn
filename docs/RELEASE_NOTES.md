@@ -16,7 +16,7 @@ Settings uses one refresh period for the subscription and the rules.
 
 The rules line follows the UI language. In English it reads: Rules: applied N, approximate M, skipped K.
 
-Quit closes the window, then stops the Windows service, then exits the process. The window does not stay open on "No link to the service". The menu item is Quit. The interface is English unless the Windows UI language is Russian, or Settings chooses Russian. The settings button checks a rule. In rules mode, the line under the connect button no longer says that the whole internet goes through the VPN, and a spacer row separates the mode picker from the button and status.
+Quit closes the window, then stops the Windows service, then exits the process. The next launch checks the service and starts it when it is stopped, before the window opens. The window does not stay on "No link to the service" when the service can be started. The menu item is Quit. The interface is English unless the Windows UI language is Russian, or Settings chooses Russian. The settings button checks a rule. In rules mode, the line under the connect button no longer says that the whole internet goes through the VPN, and a spacer row separates the mode picker from the button and status.
 
 VPN client for Windows 11 x64: a service, a tray icon, and a window. One installer, `VMVVPN-Setup.exe`.
 
