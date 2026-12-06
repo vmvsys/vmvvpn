@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestClassifyTwoProfilesEachGetAColor(t *testing.T) {
+func TestClassifyTLSProfileStaysUnmarked(t *testing.T) {
 	lines := []string{
 		"vless://" + uuid + "@vpn.example.org:443?type=xhttp&security=reality&pbk=PUB&fp=chrome&sni=www.example.com&path=%2Fx#2053-user@example.com",
 		"vless://" + uuid + "@vpn.example.org:9443?type=xhttp&security=tls&sni=vpn.example.org&fp=chrome&path=%2Fx&mode=auto#9443",
@@ -19,11 +19,11 @@ func TestClassifyTwoProfilesEachGetAColor(t *testing.T) {
 	if first.Level != MarkOK {
 		t.Fatalf("2053: %+v", first)
 	}
-	if second.Level != MarkBad || len(second.Codes) != 1 || second.Codes[0] != CodePlain {
-		t.Fatalf("9443: %+v", second)
+	if second.Level != "" || len(second.Codes) != 0 {
+		t.Fatalf("9443 с tls не красится: %+v", second)
 	}
-	if first.Level == second.Level {
-		t.Fatal("у двух профилей должен быть свой цвет")
+	if first.Level == "" || second.Level != "" {
+		t.Fatal("REALITY зелёный, tls без отметки")
 	}
 }
 
@@ -56,8 +56,8 @@ func TestClassify(t *testing.T) {
 		t.Fatalf("random: %+v", syn)
 	}
 	syn2 := Classify(Server{Security: "tls", Finger: "randomized", SNI: "www.example.com"})
-	if syn2.Level != MarkBad || len(syn2.Codes) != 2 || syn2.Codes[0] != CodePlain || syn2.Codes[1] != CodeSynthetic {
-		t.Fatalf("randomized на tls: %+v", syn2)
+	if syn2.Level != MarkBad || len(syn2.Codes) != 1 || syn2.Codes[0] != CodeSynthetic {
+		t.Fatalf("randomized на tls красный из-за отпечатка, не из-за tls: %+v", syn2)
 	}
 
 	ip := Classify(Server{Security: "reality", Finger: "chrome", Address: "203.0.113.10"})
@@ -107,8 +107,8 @@ func TestClassify(t *testing.T) {
 	}
 
 	tls := Classify(Server{Security: "tls", Finger: "chrome", SNI: "www.example.com"})
-	if tls.Level != MarkBad || len(tls.Codes) != 1 || tls.Codes[0] != CodePlain {
-		t.Fatalf("tls без REALITY должен быть красным: %+v", tls)
+	if tls.Level != "" || len(tls.Codes) != 0 {
+		t.Fatalf("tls не красный и не зелёный: %+v", tls)
 	}
 	other := Classify(Server{Security: "reality", Finger: "edge", SNI: "www.example.com"})
 	if other.Level != "" || len(other.Codes) != 0 {

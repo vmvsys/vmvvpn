@@ -106,7 +106,7 @@ Settings example: `packaging/settings.example.json` (usually everything is set i
 - Subscription and rules downloads: `http(s)` only, a size limit, timeouts, at most 5 redirects, and a direct path that bypasses the tunnel.
 - Defender exclusions are not added. There are no hidden actions.
 
-Reality links follow the current Xray share-link rules. If `sni` is omitted and the host is a domain name, that host is used as `serverName`. An `fm` parameter is copied into `finalmask` and is not created when the link has none. An empty `fp` stays `chrome`. Every loaded profile stays in the server menu. Each row shows the server name, its ping, and a color. Reality with `chrome`, `firefox`, `safari`, or an empty `fp`, and a usable name, is marked green. `ios` and `qq` are marked yellow: those fingerprints are old and have no X25519MLKEM768. `random` and `randomized`, an empty `sni` on an IP host, and VLESS without Reality (`security` empty, `none`, or `tls`) are marked red.
+Reality links follow the current Xray share-link rules. If `sni` is omitted and the host is a domain name, that host is used as `serverName`. An `fm` parameter is copied into `finalmask` and is not created when the link has none. An empty `fp` stays `chrome`. Every loaded profile stays in the server menu. Each row shows the server name, its ping, and a color. Reality with `chrome`, `firefox`, `safari`, or an empty `fp`, and a usable name, is marked green. `ios` and `qq` are marked yellow: those fingerprints are old and have no X25519MLKEM768. `random` and `randomized`, an empty `sni` on an IP host, and plain VLESS (`security` empty or `none`) are marked red. `security=tls` is not marked.
 
 ## Layout and documents
 
