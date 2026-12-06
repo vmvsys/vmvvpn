@@ -8,7 +8,11 @@ Russian translation: [ru.md](ru.md).
 
 ## What is new in this build
 
-If a Reality link omits `sni` and the host is a domain name, that host is used as `serverName`. An explicit `sni` is left unchanged. A host that is already an IP keeps the documented Client Hello without SNI. An `fm` parameter is passed through to `finalmask` and is not invented when absent. For Reality, a non-empty `fp` other than `chrome`, `firefox`, or `safari` is rejected. An empty `fp` stays `chrome`.
+Every accepted VLESS profile from a subscription is kept. A Reality fingerprint is no longer dropped when it is not `chrome`, `firefox`, or `safari`. An empty `fp` stays `chrome`. If `sni` is omitted and the host is a domain name, that host is used as `serverName`. An explicit `sni` is left unchanged. A host that is already an IP keeps a Client Hello without SNI. An `fm` parameter is passed through to `finalmask` and is not invented when absent.
+
+The server list shows every loaded profile with a mark. Green: VLESS Reality with `fp` empty, `chrome`, `firefox`, or `safari`, and a non-empty `sni` (or `peer`). Yellow: Reality with `fp=ios` or `fp=qq`. That fingerprint is old and has no X25519MLKEM768. The link should use `chrome`, `firefox`, or `safari`. Red: `fp=random` or `fp=randomized` (synthetic, not a browser). Red: Reality with an empty `sni` when the host is an IP. Red: `security` empty or `none` (plain VLESS, no Reality). An empty `sni` on a domain host is not marked.
+
+Quit stops the Windows service and exits the process. The menu item is Quit. The interface is English unless the Windows UI language is Russian, or Settings chooses Russian. The settings button checks a rule. In rules mode, the line under the connect button no longer says that the whole internet goes through the VPN, and a spacer row separates the mode picker from the button and status.
 
 VPN client for Windows 11 x64: a service, a tray icon, and a window. One installer, `VMVVPN-Setup.exe`.
 
@@ -16,7 +20,7 @@ VPN client for Windows 11 x64: a service, a tray icon, and a window. One install
 
 - System VPN through Xray (TUN, Wintun). VLESS: raw, XHTTP (auto / packet-up / stream-up / stream-one), reality/tls, vision flow, UDP through XUDP.
 - Subscription (base64, plain text, 3x-ui JSON) and Shadowrocket-syntax rules, with auto-update, a check, and a cache.
-- Modes: By rules / Everything through the VPN / Everything direct. A "where would this site go" check, a route log, and one-file diagnostics.
+- Modes: By rules / Everything through the VPN / Everything direct. A rule check, a route log, and one-file diagnostics.
 - Speed and traffic, IP through the VPN, server ping, Windows notifications, Kill Switch.
 - Automatic geoip/geosite updates, and autostart for the service and the tray icon.
 
