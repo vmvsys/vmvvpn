@@ -62,7 +62,7 @@ type Settings struct {
 func Default() Settings {
 	return Settings{
 		RefreshMinutes:      360,
-		RulesRefreshMinutes: 60,
+		RulesRefreshMinutes: 360,
 		Mode:                "rules",
 		Notify:              true,
 		RouteLog:            true,
@@ -96,9 +96,8 @@ func (s *Settings) Normalize() {
 	if s.RefreshMinutes < 5 {
 		s.RefreshMinutes = d.RefreshMinutes
 	}
-	if s.RulesRefreshMinutes < 5 {
-		s.RulesRefreshMinutes = d.RulesRefreshMinutes
-	}
+	// Один период на подписку и на правила.
+	s.RulesRefreshMinutes = s.RefreshMinutes
 	switch strings.ToLower(strings.TrimSpace(s.UDPMode)) {
 	case "xudp":
 		s.UDPMode = "xudp"

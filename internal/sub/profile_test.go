@@ -62,6 +62,25 @@ func TestClassify(t *testing.T) {
 		t.Fatalf("sni-ip важнее цвета ios: %+v", mix)
 	}
 
+	body := `{"outbounds":[
+	  {"tag":"good","protocol":"vless","settings":{"vnext":[{"address":"a.example","port":443}]},
+	   "streamSettings":{"security":"reality","realitySettings":{"serverName":"www.example.com","fingerprint":"chrome"}}},
+	  {"tag":"old","protocol":"vless","settings":{"vnext":[{"address":"b.example","port":9443}]},
+	   "streamSettings":{"security":"reality","realitySettings":{"serverName":"www.example.com","fingerprint":"ios"}}}
+	]}`
+	res, err := Decode([]byte(body))
+	if err != nil || len(res.Servers) != 2 {
+		t.Fatalf("json: %v %+v", err, res.Servers)
+	}
+	good := Classify(res.Servers[0])
+	old := Classify(res.Servers[1])
+	if good.Level != MarkOK || len(good.Codes) != 0 {
+		t.Fatalf("json good: %+v", good)
+	}
+	if old.Level != MarkWarn || len(old.Codes) != 1 || old.Codes[0] != CodeOldFP {
+		t.Fatalf("json old: %+v", old)
+	}
+
 	tls := Classify(Server{Security: "tls", Finger: "chrome", SNI: "www.example.com"})
 	if tls.Level != "" || len(tls.Codes) != 0 {
 		t.Fatalf("tls не из этих случаев: %+v", tls)

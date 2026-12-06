@@ -154,7 +154,6 @@ select.input { appearance: auto; }
 .inline .input { flex: 1; min-width: 0; }
 .inline .btn { flex: none; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
-.grid2 .span2 { grid-column: 1 / -1; }
 .grid2 .field { margin: 0; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
 .check { display: flex; align-items: center; gap: 8px; min-height: 36px; }
@@ -223,16 +222,6 @@ dialog .dlg-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 12px 18px; border-radius: 10px; background: var(--text); color: var(--bg); font-weight: 500; box-shadow: var(--shadow); z-index: 10; max-width: 90vw; }
 
 /* ---------- режимы, трафик ---------- */
-.server-marks { list-style: none; margin: 8px 0 0; padding: 0; text-align: left; }
-.server-marks li { margin: 0 0 6px; padding: 2px 0 2px 8px; border-left: 3px solid var(--ctl-stroke); }
-.server-marks li.ok { border-left-color: var(--ok); }
-.server-marks li.ok .name { color: var(--ok); }
-.server-marks li.warn { border-left-color: var(--warn); }
-.server-marks li.warn .name, .server-marks li.warn .note { color: var(--warn); }
-.server-marks li.bad { border-left-color: var(--err); }
-.server-marks li.bad .name, .server-marks li.bad .note { color: var(--err); }
-.server-marks .name { font-weight: 600; }
-.server-marks .note { display: block; font-weight: 500; font-size: .875rem; margin-top: 2px; }
 select.input option.ok { color: var(--ok); }
 select.input option.warn { color: var(--warn); }
 select.input option.bad { color: var(--err); }
