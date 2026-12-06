@@ -185,6 +185,25 @@ func Install(exePath string) error {
 	return nil
 }
 
+// Running сообщает, работает ли служба (или уже запускается).
+func Running() bool {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	st, err := s.Query()
+	if err != nil {
+		return false
+	}
+	return st.State == svc.Running || st.State == svc.StartPending
+}
+
 // Start запускает службу и ждёт, пока она перейдёт в состояние «работает».
 func Start() error {
 	m, err := connect()
