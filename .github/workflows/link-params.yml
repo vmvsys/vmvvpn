@@ -27,5 +27,5 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./internal/sub ./internal/xcfg -count=1 -timeout 3m
-      - run: go test ./internal/ui -count=1 -timeout 3m -run "^(TestResolveLanguage|TestQuitStopsThenExits|TestConnectedHelp)$"
+      - run: go test ./internal/ui -count=1 -timeout 3m -run "^(TestResolveLanguage|TestQuitStopsThenExits|TestConnectedHelp|TestEnsureServiceStartsWhenStopped)$"
       - run: go test ./internal/api ./internal/settings -count=1 -timeout 3m -run "^(TestLanguagePatchKeepsUnset|TestNormalizeLanguage|TestNormalizeSharesRefresh)$"

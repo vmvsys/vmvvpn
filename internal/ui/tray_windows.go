@@ -98,6 +98,11 @@ func (t *tray) tr(en, ru string) string {
 // RunTray запускает значок: один экземпляр на пользователя, значок в трее, окна — дочерними процессами.
 func RunTray(o TrayOptions) error {
 	uiLog("запуск значка: версия %s, аргументы %v", o.Version, os.Args[1:])
+	// «Выйти» останавливает службу. Следующий запуск из меню Пуск должен поднять её до окна,
+	// иначе окно остаётся с текстом «нет связи со службой».
+	if err := EnsureService(winsvc.Running, winsvc.Start); err != nil {
+		uiLog("не удалось запустить службу: %v", err)
+	}
 	name, _ := windows.UTF16PtrFromString(mutexName)
 	h, err := windows.CreateMutex(nil, false, name)
 	if err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {

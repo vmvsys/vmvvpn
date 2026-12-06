@@ -20,6 +20,18 @@ func ResolveLanguage(choice, system string) string {
 	return "en"
 }
 
+// EnsureService запускает службу, если она не работает.
+// running сообщает текущее состояние. start вызывается только когда служба остановлена.
+func EnsureService(running func() bool, start func() error) error {
+	if running != nil && running() {
+		return nil
+	}
+	if start == nil {
+		return nil
+	}
+	return start()
+}
+
 // Quit закрывает окна, останавливает службу и завершает процесс.
 // Окно закрывается до stop: иначе оно остаётся на экране «нет связи со службой».
 // exit вызывается после stop, даже если stop вернул ошибку.

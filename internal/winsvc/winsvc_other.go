@@ -22,6 +22,7 @@ func RunElevatedWait(exe string, args []string) (uint32, error) { return 0, errO
 func Exists() bool                                              { return false }
 func StateText() string                                         { return "недоступно (не Windows)" }
 func Install(exePath string) error                              { return errOnlyWindows }
+func Running() bool                                             { return false }
 func Start() error                                              { return errOnlyWindows }
 func Stop() error                                               { return errOnlyWindows }
 func Delete() error                                             { return errOnlyWindows }

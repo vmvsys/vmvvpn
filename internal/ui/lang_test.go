@@ -17,6 +17,23 @@ func TestResolveLanguage(t *testing.T) {
 	}
 }
 
+func TestEnsureServiceStartsWhenStopped(t *testing.T) {
+	started := false
+	if err := EnsureService(func() bool { return false }, func() error {
+		started = true
+		return nil
+	}); err != nil || !started {
+		t.Fatalf("остановленная служба должна запускаться: started=%v err=%v", started, err)
+	}
+	started = false
+	if err := EnsureService(func() bool { return true }, func() error {
+		started = true
+		return nil
+	}); err != nil || started {
+		t.Fatal("работающую службу повторно запускать не нужно")
+	}
+}
+
 func TestQuitStopsThenExits(t *testing.T) {
 	var order []string
 	Quit(func() {
