@@ -29,6 +29,7 @@ type Mark struct {
 // Classify оценивает загруженный профиль. Профиль не скрывается: вызывающий показывает его в любом случае.
 // Пустой fp считается chrome. Пустой sni у REALITY с доменным хостом не отмечается: serverName уже берётся из этого хоста.
 func Classify(s Server) Mark {
+	s = fieldsForMark(s)
 	sec := strings.ToLower(strings.TrimSpace(s.Security))
 	fp := strings.ToLower(strings.TrimSpace(s.Finger))
 	if fp == "" {
@@ -61,6 +62,42 @@ func Classify(s Server) Mark {
 		return Mark{Level: MarkOK}
 	}
 	return Mark{}
+}
+
+// fieldsForMark достаёт security, sni и fp из JSON-outbound.
+// Иначе у профиля из JSON-подписки остаётся security=json, и отметка есть только у разобранной vless:// ссылки.
+func fieldsForMark(s Server) Server {
+	if !strings.EqualFold(strings.TrimSpace(s.Security), "json") || s.Outbound == nil {
+		return s
+	}
+	stream, _ := s.Outbound["streamSettings"].(map[string]any)
+	if stream == nil {
+		return s
+	}
+	if sec, _ := stream["security"].(string); strings.TrimSpace(sec) != "" {
+		s.Security = sec
+	}
+	if rs, ok := stream["realitySettings"].(map[string]any); ok {
+		if sn, _ := rs["serverName"].(string); sn != "" {
+			s.SNI = sn
+		}
+		if fp, _ := rs["fingerprint"].(string); fp != "" {
+			s.Finger = fp
+		}
+	}
+	if ts, ok := stream["tlsSettings"].(map[string]any); ok {
+		if s.SNI == "" {
+			if sn, _ := ts["serverName"].(string); sn != "" {
+				s.SNI = sn
+			}
+		}
+		if s.Finger == "" {
+			if fp, _ := ts["fingerprint"].(string); fp != "" {
+				s.Finger = fp
+			}
+		}
+	}
+	return s
 }
 
 func goodFinger(fp string) bool {

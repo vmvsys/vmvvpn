@@ -46,6 +46,19 @@ func TestNormalizeFixesBadValues(t *testing.T) {
 	}
 }
 
+func TestNormalizeSharesRefresh(t *testing.T) {
+	s := Settings{RefreshMinutes: 60, RulesRefreshMinutes: 15}
+	s.Normalize()
+	if s.RefreshMinutes != 60 || s.RulesRefreshMinutes != 60 {
+		t.Fatalf("один период: %d %d", s.RefreshMinutes, s.RulesRefreshMinutes)
+	}
+	s = Settings{RefreshMinutes: 0, RulesRefreshMinutes: 15}
+	s.Normalize()
+	if s.RefreshMinutes != 360 || s.RulesRefreshMinutes != 360 {
+		t.Fatalf("пустое значение: %d %d", s.RefreshMinutes, s.RulesRefreshMinutes)
+	}
+}
+
 func TestNormalizeLanguage(t *testing.T) {
 	s := Settings{Language: " RU "}
 	s.Normalize()

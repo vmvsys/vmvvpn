@@ -210,7 +210,7 @@ func (g *Guard) refreshLoop(ctx context.Context) {
 		s := g.loadSettings()
 		g.ref.mu.Lock()
 		subDue := s.SubscriptionURL != "" && (s.SubscriptionURL != g.ref.lastSubURL || time.Since(g.ref.lastSub) >= time.Duration(s.RefreshMinutes)*time.Minute)
-		rulesDue := s.RulesURL != g.ref.lastRulesURL || (s.RulesURL != "" && time.Since(g.ref.lastRules) >= time.Duration(s.RulesRefreshMinutes)*time.Minute)
+		rulesDue := s.RulesURL != g.ref.lastRulesURL || (s.RulesURL != "" && time.Since(g.ref.lastRules) >= time.Duration(s.RefreshMinutes)*time.Minute)
 		// после неудачи повторяем не чаще, чем раз в 2 минуты
 		if subDue && s.SubscriptionURL == g.ref.lastSubURL && time.Since(g.ref.lastSub) < 2*time.Minute && g.Snapshot().SubError != "" {
 			subDue = false
