@@ -28,7 +28,7 @@
       res = await fetch('/api' + path, opt);
     } catch (e) {
       clearTimeout(timer);
-      const err = new Error(e && e.name === 'AbortError' ? 'Служба VMVVPN долго не отвечает' : 'Служба VMVVPN не отвечает');
+      const err = new Error(e && e.name === 'AbortError' ? I18N.t('svcSlow') : I18N.t('svcDown'));
       err.offline = true;
       throw err;
     }
@@ -36,7 +36,7 @@
     const ct = res.headers.get('content-type') || '';
     const data = ct.includes('json') ? await res.json() : await res.text();
     if (!res.ok) {
-      const err = new Error((data && data.error) || 'Ошибка ' + res.status);
+      const err = new Error((data && data.error) || I18N.t('errWord') + res.status);
       err.status = res.status;
       if (res.status === 502 || res.status === 503) err.offline = true;
       throw err;
@@ -71,42 +71,42 @@
     }
   }
 
-  const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
   function hhmm(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
-  // «сегодня в 14:05», «вчера в 09:10», «12 ноября в 08:00»
   function when(iso) {
-    if (!iso || iso.startsWith('0001')) return 'ещё не обновлялось';
+    if (!iso || iso.startsWith('0001')) return I18N.t('notYet');
     const d = new Date(iso);
-    if (isNaN(d)) return '—';
+    if (isNaN(d)) return '-';
+    const months = I18N.t('months').split(',');
     const now = new Date();
     const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff = Math.round((day(now) - day(d)) / 86400000);
-    if (diff === 0) return 'сегодня в ' + hhmm(d);
-    if (diff === 1) return 'вчера в ' + hhmm(d);
-    return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' в ' + hhmm(d);
+    if (diff === 0) return I18N.t('today') + ' ' + hhmm(d);
+    if (diff === 1) return I18N.t('yesterday') + ' ' + hhmm(d);
+    return d.getDate() + ' ' + months[d.getMonth()] + ' ' + I18N.t('at') + ' ' + hhmm(d);
   }
 
   // Описание состояния словами для родителей.
   function describe(st, offline) {
     if (offline) {
-      return { phase: 'error', title: 'Нет связи со службой', sub: 'Подождите минуту. Если не помогло — перезагрузите компьютер.', action: 'none' };
+      return { phase: 'error', title: I18N.t('offlineTitle'), sub: I18N.t('offlineSub'), action: 'none' };
     }
-    if (!st) return { phase: 'connecting', title: 'Загрузка…', sub: '', action: 'none' };
+    if (!st) return { phase: 'connecting', title: I18N.t('loading'), sub: '', action: 'none' };
     if (!st.sub_url_set && !st.enabled) {
-      return { phase: 'unconfigured', title: 'Нужна настройка', sub: 'Вставьте ссылку на подписку в настройках.', action: 'settings' };
+      return { phase: 'unconfigured', title: I18N.t('needTitle'), sub: I18N.t('needSub'), action: 'settings' };
     }
     switch (st.phase) {
-      case 'on': return { phase: 'on', title: 'Защита включена', sub: 'Весь интернет идёт через VPN.', action: 'off' };
+      case 'on':
+        return { phase: 'on', title: I18N.t('onTitle'), sub: (!st.mode || st.mode === 'rules') ? '' : I18N.t('onGlobal'), action: 'off' };
       case 'connecting':
-        if ((st.attempts || 0) > 0) return { phase: 'connecting', title: 'Нет соединения, пробую другой сервер…', sub: 'Это может занять около минуты.', action: 'off' };
-        return { phase: 'connecting', title: 'Подключаюсь…', sub: 'Подождите несколько секунд.', action: 'off' };
-      case 'error': return { phase: 'error', title: 'Не получается подключиться', sub: friendlyError(st.last_error), action: 'on' };
-      default: return { phase: 'off', title: 'Отключено', sub: 'Нажмите кнопку, чтобы включить защиту.', action: 'on' };
+        if ((st.attempts || 0) > 0) return { phase: 'connecting', title: I18N.t('retryTitle'), sub: I18N.t('retrySub'), action: 'off' };
+        return { phase: 'connecting', title: I18N.t('connTitle'), sub: I18N.t('connSub'), action: 'off' };
+      case 'error': return { phase: 'error', title: I18N.t('errTitle'), sub: friendlyError(st.last_error), action: 'on' };
+      default: return { phase: 'off', title: I18N.t('offTitle'), sub: I18N.t('offSub'), action: 'on' };
     }
   }
 
   function friendlyError(e) {
-    if (!e) return 'Проверьте ссылки в настройках.';
+    if (!e) return I18N.t('errEmpty');
     return e.charAt(0).toUpperCase() + e.slice(1) + (/[.!?]$/.test(e) ? '' : '.');
   }
 

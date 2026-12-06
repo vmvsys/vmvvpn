@@ -54,6 +54,8 @@ type Settings struct {
 	ProbeURL string `json:"probe_url"`
 	// Уровень журнала Xray: debug, info, warning, error.
 	LogLevel string `json:"log_level"`
+	// Язык интерфейса: "" - как в Windows, "en" или "ru".
+	Language string `json:"language"`
 }
 
 // Default возвращает настройки по умолчанию.
@@ -129,6 +131,12 @@ func (s *Settings) Normalize() {
 		s.LogLevel = d.LogLevel
 	}
 	s.SubscriptionURL = NormalizeURL(s.SubscriptionURL)
+	switch strings.ToLower(strings.TrimSpace(s.Language)) {
+	case "en", "ru":
+		s.Language = strings.ToLower(strings.TrimSpace(s.Language))
+	default:
+		s.Language = ""
+	}
 }
 
 // Load читает settings.json. Если файла нет — возвращает настройки по умолчанию.

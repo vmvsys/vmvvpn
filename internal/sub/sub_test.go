@@ -85,8 +85,9 @@ func TestParseRealityFingerprint(t *testing.T) {
 		t.Fatalf("Safari должен сохраниться как в ссылке: %+v %v", s, err)
 	}
 	for _, fp := range []string{"ios", "qq", "random", "randomized"} {
-		if _, err := ParseLink(base + "&fp=" + fp + "#x"); err == nil {
-			t.Errorf("fp=%s на REALITY должен быть отклонён", fp)
+		s, err = ParseLink(base + "&fp=" + fp + "#x")
+		if err != nil || s.Finger != fp {
+			t.Errorf("fp=%s на REALITY должен сохраниться: %+v %v", fp, s, err)
 		}
 	}
 	if _, err := ParseLink("vless://" + uuid + "@h.example:443?type=tcp&security=tls&fp=ios#x"); err != nil {
@@ -154,6 +155,70 @@ func TestDecodeFormats(t *testing.T) {
 		if len(res.Servers) != 2 {
 			t.Errorf("%s: серверов %d, ожидалось 2 (skipped=%v)", name, len(res.Servers), res.Skipped)
 		}
+	}
+}
+
+func TestDecodeShadowrocketProfiles(t *testing.T) {
+	// Типы, которые Shadowrocket кладёт в подписку как vless:// и которые клиент принимает:
+	// tcp+REALITY (в том числе fp=ios из справки Shadowrocket), xhttp, ws, grpc, httpupgrade.
+	// Раньше REALITY с fp вне chrome/firefox/safari пропускался, и в списке оставался только второй профиль.
+	lines := []string{
+		"vless://" + uuid + "@vpn.example.org:443?type=tcp&security=reality&pbk=PUB&fp=ios&sni=www.example.com&sid=ab&flow=xtls-rprx-vision#2053-reality",
+		"vless://" + uuid + "@vpn.example.org:9443?type=xhttp&security=tls&sni=vpn.example.org&fp=chrome&path=%2Fx&mode=auto#9443",
+		"vless://" + uuid + "@h.example:443?type=xhttp&security=reality&publicKey=PUB&fp=chrome&sni=www.example.com&shortId=ab&path=%2Fx#xhttp-reality",
+		"vless://" + uuid + "@h.example:443?type=ws&security=tls&sni=h.example&path=%2Fws#ws",
+		"vless://" + uuid + "@h.example:443?type=grpc&security=tls&sni=h.example&serviceName=svc#grpc",
+		"vless://" + uuid + "@h.example:443?type=httpupgrade&security=tls&sni=h.example&path=%2Fup#httpupgrade",
+	}
+	body := strings.Join(lines, "\n")
+	res, err := Decode([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Skipped) != 0 {
+		t.Fatalf("пропущено: %v", res.Skipped)
+	}
+	if len(res.Servers) != len(lines) {
+		t.Fatalf("серверов %d, ожидалось %d", len(res.Servers), len(lines))
+	}
+	byName := map[string]Server{}
+	for _, s := range res.Servers {
+		byName[s.Remark] = s
+	}
+	if byName["2053-reality"].Security != "reality" || byName["2053-reality"].Finger != "ios" || byName["2053-reality"].Network != "raw" {
+		t.Fatalf("reality: %+v", byName["2053-reality"])
+	}
+	if byName["9443"].Network != "xhttp" || byName["9443"].Port != 9443 {
+		t.Fatalf("9443: %+v", byName["9443"])
+	}
+	if byName["xhttp-reality"].Security != "reality" || byName["xhttp-reality"].PublicKey != "PUB" || byName["xhttp-reality"].ShortID != "ab" {
+		t.Fatalf("xhttp reality: %+v", byName["xhttp-reality"])
+	}
+	for _, name := range []string{"ws", "grpc", "httpupgrade"} {
+		if byName[name].Network != name {
+			t.Fatalf("%s: %+v", name, byName[name])
+		}
+	}
+	enc := base64.StdEncoding.EncodeToString([]byte(body))
+	res2, err := Decode([]byte(enc))
+	if err != nil || len(res2.Servers) != len(lines) {
+		t.Fatalf("base64: %d %v %v", len(res2.Servers), res2.Skipped, err)
+	}
+}
+
+func TestDecodeJSONKeepsBothOutbounds(t *testing.T) {
+	body := `{"remarks":"panel","outbounds":[
+	  {"tag":"reality","protocol":"vless","settings":{"vnext":[{"address":"a.example","port":443}]}},
+	  {"tag":"xhttp","protocol":"vless","settings":{"vnext":[{"address":"b.example","port":9443}]}}]}`
+	res, err := Decode([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Servers) != 2 {
+		t.Fatalf("серверов %d, пропущено %v", len(res.Servers), res.Skipped)
+	}
+	if res.Servers[0].Remark != "reality" || res.Servers[1].Remark != "xhttp" || res.Servers[1].Port != 9443 {
+		t.Fatalf("%+v %+v", res.Servers[0], res.Servers[1])
 	}
 }
 

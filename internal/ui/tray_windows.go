@@ -25,6 +25,8 @@ import (
 	"vmvvpn/internal/api"
 	"vmvvpn/internal/guard"
 	"vmvvpn/internal/installer"
+	"vmvvpn/internal/settings"
+	"vmvvpn/internal/winsvc"
 )
 
 // TrayOptions — параметры запуска значка.
@@ -73,15 +75,24 @@ type tray struct {
 	client *http.Client
 	self   string
 
-	mu      sync.Mutex
-	state   guard.State
-	online  bool
-	icon    string
-	tooltip string
-	toggle  *systray.MenuItem
-	mainWin *exec.Cmd
+	mu                                           sync.Mutex
+	state                                        guard.State
+	online                                       bool
+	icon                                         string
+	tooltip                                      string
+	toggle                                       *systray.MenuItem
+	refreshItem, settingsItem, logItem, quitItem *systray.MenuItem
+	mainWin                                      *exec.Cmd
 
 	notifier Notifier // уведомления о потере связи, восстановлении и смене сервера
+	lang     string
+}
+
+func (t *tray) tr(en, ru string) string {
+	if t.lang == "ru" {
+		return ru
+	}
+	return en
 }
 
 // RunTray запускает значок: один экземпляр на пользователя, значок в трее, окна — дочерними процессами.
@@ -106,7 +117,10 @@ func RunTray(o TrayOptions) error {
 	if err != nil {
 		return err
 	}
-	t := &tray{o: o, self: self, client: api.Client(o.DataDir)}
+	t := &tray{o: o, self: self, client: api.Client(o.DataDir), lang: "en"}
+	if s, err := settings.Load(filepath.Join(o.DataDir, "settings.json")); err == nil {
+		t.lang = ResolveLanguage(s.Language, WindowsUILanguage())
+	}
 	t.srv = NewServer(ServiceTransport{RT: api.ServiceRoundTripper(o.DataDir)}, o.Version, "windows", SystemEnv)
 	t.srv.Hooks.OpenMain = t.openMain
 	t.srv.Hooks.Diagnose = func(ctx context.Context) (string, error) {
@@ -151,12 +165,12 @@ func (t *tray) onReady() {
 	systray.SetTitle("VMVVPN")
 	systray.SetTooltip("VMVVPN")
 
-	t.toggle = systray.AddMenuItem("Включить", "Включить или выключить защиту")
-	refresh := systray.AddMenuItem("Обновить подписку и правила", "Скачать подписку и правила заново")
-	settings := systray.AddMenuItem("Настройки", "")
-	logItem := systray.AddMenuItem("Открыть журнал", "")
+	t.toggle = systray.AddMenuItem(t.tr("Turn on", "Включить"), t.tr("Turn protection on or off", "Включить или выключить защиту"))
+	t.refreshItem = systray.AddMenuItem(t.tr("Refresh subscription and rules", "Обновить подписку и правила"), t.tr("Download the subscription and rules again", "Скачать подписку и правила заново"))
+	t.settingsItem = systray.AddMenuItem(t.tr("Settings", "Настройки"), "")
+	t.logItem = systray.AddMenuItem(t.tr("Open log", "Открыть журнал"), "")
 	systray.AddSeparator()
-	quit := systray.AddMenuItem("Выйти из значка", "Значок закроется, а VPN продолжит работать")
+	t.quitItem = systray.AddMenuItem(t.tr("Quit", "Выйти"), t.tr("Stop the services and exit", "Остановить службы и выйти"))
 
 	// левый клик — сразу главное окно; правый — меню (по умолчанию)
 	systray.SetOnTapped(func() { t.openMain(false) })
@@ -169,14 +183,17 @@ func (t *tray) onReady() {
 				on := !(t.state.Enabled)
 				t.mu.Unlock()
 				go t.post("/enable", map[string]bool{"on": on})
-			case <-refresh.ClickedCh:
+			case <-t.refreshItem.ClickedCh:
 				go t.post("/refresh", map[string]bool{})
-			case <-settings.ClickedCh:
+			case <-t.settingsItem.ClickedCh:
 				t.openMain(true)
-			case <-logItem.ClickedCh:
+			case <-t.logItem.ClickedCh:
 				t.openMainWith(url.Values{"view": {"settings"}, "log": {"1"}})
-			case <-quit.ClickedCh:
-				systray.Quit()
+			case <-t.quitItem.ClickedCh:
+				Quit(winsvc.Stop, func(code int) {
+					systray.Quit()
+					os.Exit(code)
+				})
 				return
 			}
 		}
@@ -244,28 +261,53 @@ func (t *tray) pollLoop() {
 }
 
 // TooltipFor — подсказка у значка: «VPN включён · сервер».
-func TooltipFor(st guard.State, online bool) string {
+func TooltipFor(st guard.State, online bool, lang string) string {
+	ru := lang == "ru"
 	switch {
 	case !online:
-		return "VMVVPN · служба не отвечает"
+		if ru {
+			return "VMVVPN - служба не отвечает"
+		}
+		return "VMVVPN - the service is not responding"
 	case !st.SubURLSet && !st.Enabled:
-		return "VMVVPN · нужна настройка"
+		if ru {
+			return "VMVVPN - нужна настройка"
+		}
+		return "VMVVPN - setup required"
 	}
 	switch st.Phase {
 	case guard.PhaseOn:
 		if st.Server != "" {
-			return "VPN включён · " + st.Server
+			if ru {
+				return "VPN включён - " + st.Server
+			}
+			return "VPN is on - " + st.Server
 		}
-		return "VPN включён"
+		if ru {
+			return "VPN включён"
+		}
+		return "VPN is on"
 	case guard.PhaseConnecting:
 		if st.Attempts > 0 {
-			return "VPN · нет соединения, пробую другой сервер…"
+			if ru {
+				return "VPN - нет соединения, пробую другой сервер..."
+			}
+			return "VPN - no connection, trying another server..."
 		}
-		return "VPN · подключаюсь…"
+		if ru {
+			return "VPN - подключаюсь..."
+		}
+		return "VPN - connecting..."
 	case guard.PhaseError:
-		return "VPN · ошибка"
+		if ru {
+			return "VPN - ошибка"
+		}
+		return "VPN - error"
 	}
-	return "VPN выключен"
+	if ru {
+		return "VPN выключен"
+	}
+	return "VPN is off"
 }
 
 // IconFor выбирает значок по состоянию.
@@ -288,7 +330,7 @@ func (t *tray) refreshUI(st guard.State, online bool) {
 	for _, toast := range t.notifier.Observe(st, online, st.Notify, time.Now()) {
 		go showToast(toast.Title, toast.Text)
 	}
-	icon, tip := IconFor(st, online), TooltipFor(st, online)
+	icon, tip := IconFor(st, online), TooltipFor(st, online, t.lang)
 	t.mu.Lock()
 	changeIcon, changeTip := icon != t.icon, tip != t.tooltip
 	t.icon, t.tooltip = icon, tip
@@ -299,11 +341,19 @@ func (t *tray) refreshUI(st guard.State, online bool) {
 	if changeTip {
 		systray.SetTooltip(tip)
 	}
-	if st.Enabled {
-		t.toggle.SetTitle("Выключить")
-	} else {
-		t.toggle.SetTitle("Включить")
+	if s, err := settings.Load(filepath.Join(t.o.DataDir, "settings.json")); err == nil {
+		t.lang = ResolveLanguage(s.Language, WindowsUILanguage())
 	}
+	if st.Enabled {
+		t.toggle.SetTitle(t.tr("Turn off", "Выключить"))
+	} else {
+		t.toggle.SetTitle(t.tr("Turn on", "Включить"))
+	}
+	t.refreshItem.SetTitle(t.tr("Refresh subscription and rules", "Обновить подписку и правила"))
+	t.settingsItem.SetTitle(t.tr("Settings", "Настройки"))
+	t.logItem.SetTitle(t.tr("Open log", "Открыть журнал"))
+	t.quitItem.SetTitle(t.tr("Quit", "Выйти"))
+	t.quitItem.SetTooltip(t.tr("Stop the services and exit", "Остановить службы и выйти"))
 }
 
 func (t *tray) setIcon(name string) {

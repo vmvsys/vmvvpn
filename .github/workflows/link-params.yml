@@ -5,11 +5,17 @@ on:
     paths:
       - "internal/sub/**"
       - "internal/xcfg/**"
+      - "internal/ui/**"
+      - "internal/api/**"
+      - "internal/settings/**"
       - ".github/workflows/link-params.yml"
   pull_request:
     paths:
       - "internal/sub/**"
       - "internal/xcfg/**"
+      - "internal/ui/**"
+      - "internal/api/**"
+      - "internal/settings/**"
       - ".github/workflows/link-params.yml"
 
 jobs:
@@ -21,3 +27,5 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./internal/sub ./internal/xcfg -count=1 -timeout 3m
+      - run: go test ./internal/ui -count=1 -timeout 3m -run "^(TestResolveLanguage|TestQuitStopsThenExits|TestConnectedHelp)$"
+      - run: go test ./internal/api ./internal/settings -count=1 -timeout 3m -run "^(TestLanguagePatchKeepsUnset|TestNormalizeLanguage)$"

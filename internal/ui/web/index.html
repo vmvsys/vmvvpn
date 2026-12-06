@@ -1,149 +1,159 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>VMVVPN</title>
 <link rel="stylesheet" href="app.css">
-<script src="common.js"></script>
+  <script src="i18n.js"></script>
+  <script src="common.js"></script>
 </head>
 <body>
 <div class="app">
   <header class="topbar">
     <div class="brand"><span id="logo"></span> VMVVPN</div>
-    <button class="btn quiet" id="open-settings" type="button">
+    <button class="btn quiet" id="open-settings" type="button" data-i18n-aria="settings" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.900-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 1 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.900.3l-.1.1a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.900 1.700 1.700 0 0 0-1.500-1H3a2 2 0 1 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.900l-.1-.1a2 2 0 1 1 2.800-2.800l.1.1a1.700 1.700 0 0 0 1.900.3h0a1.700 1.700 0 0 0 1-1.500V3a2 2 0 1 1 4 0v.1a1.700 1.700 0 0 0 1 1.500h0a1.700 1.700 0 0 0 1.900-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.1a1.700 1.700 0 0 0-.3 1.900v0a1.700 1.700 0 0 0 1.500 1H21a2 2 0 1 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/></svg>
-      Настройки
+      <span data-i18n="settings">Settings</span>
     </button>
   </header>
 
   <!-- ===== Главный экран ===== -->
   <main id="home" class="home">
-    <div class="power-wrap" id="power-wrap">
-      <button class="power" id="power" type="button" aria-pressed="false" aria-label="Включить защиту"></button>
-      <span class="spin" aria-hidden="true"></span>
-    </div>
-    <h1 class="status" id="status" aria-live="polite">Загрузка…</h1>
-    <p class="substatus" id="substatus"></p>
-
     <div class="mode-row" id="modes" hidden>
-      <label class="lbl" for="mode-select">Режим</label>
-      <select class="input" id="mode-select">
-        <option value="rules">По правилам</option>
-        <option value="global">Всё через VPN</option>
-        <option value="direct">Всё напрямую</option>
+      <label class="lbl" for="mode-select" data-i18n="mode">Mode</label>
+      <select class="input" id="mode-select" data-i18n-aria="mode" aria-label="Mode">
+        <option value="rules" data-i18n="modeRules">By rules</option>
+        <option value="global" data-i18n="modeGlobal">Everything through the VPN</option>
+        <option value="direct" data-i18n="modeDirect">Everything direct</option>
       </select>
     </div>
+    <div class="mode-gap" id="mode-gap" hidden></div>
+
+    <div class="power-wrap" id="power-wrap">
+      <button class="power" id="power" type="button" aria-pressed="false" aria-label="Turn protection on"></button>
+      <span class="spin" aria-hidden="true"></span>
+    </div>
+    <h1 class="status" id="status" aria-live="polite" data-i18n="loading">Loading...</h1>
+    <p class="substatus" id="substatus" hidden></p>
 
     <dl class="facts">
-      <div class="card fact"><dt>Сервер</dt><dd id="f-server">—</dd></div>
+      <div class="card fact"><dt data-i18n="server">Server</dt><dd id="f-server">-</dd></div>
       <div class="pair" id="row-ipping" hidden>
-        <div class="card fact"><dt>Ваш IP через VPN</dt><dd id="f-ip">—</dd></div>
-        <div class="card fact"><dt>Пинг</dt><dd id="f-ping">—</dd></div>
+        <div class="card fact"><dt data-i18n="ip">Your IP through the VPN</dt><dd id="f-ip">-</dd></div>
+        <div class="card fact"><dt data-i18n="ping">Ping</dt><dd id="f-ping">-</dd></div>
       </div>
-      <div class="card fact" id="row-speed" hidden><dt>Скорость</dt><dd><span id="f-down">—</span> <span id="f-up">—</span></dd></div>
-      <div class="card fact" id="row-traffic" hidden><dt>Трафик за сеанс</dt><dd><span id="f-rx">—</span> <span id="f-tx">—</span></dd></div>
-      <div class="card fact"><dt>Обновлено</dt><dd id="f-updated">—</dd></div>
+      <div class="card fact" id="row-speed" hidden><dt data-i18n="speed">Speed</dt><dd><span id="f-down">-</span> <span id="f-up">-</span></dd></div>
+      <div class="card fact" id="row-traffic" hidden><dt data-i18n="traffic">Session traffic</dt><dd><span id="f-rx">-</span> <span id="f-tx">-</span></dd></div>
+      <div class="card fact"><dt data-i18n="updated">Updated</dt><dd id="f-updated">-</dd></div>
     </dl>
     <div class="card notice warn" id="udp-warn" hidden>
-      <p>Звонки и игры (UDP) сейчас не проходят. Обычные сайты работают.</p>
+      <p data-i18n="udpWarn">Calls and games (UDP) are not getting through. Ordinary sites work.</p>
     </div>
     <div class="card notice" id="setup-card" hidden>
-      <h2>Сначала настройте программу</h2>
-      <p>Нужна ссылка на подписку. Её выдаёт тот, кто настраивал VPN.</p>
-      <button class="btn primary" id="setup-go" type="button">Открыть настройки</button>
+      <h2 data-i18n="setupTitle">Set up the program first</h2>
+      <p data-i18n="setupBody">A subscription link is required. The person who set up the VPN has it.</p>
+      <button class="btn primary" id="setup-go" type="button" data-i18n="setupGo">Open settings</button>
     </div>
   </main>
 
   <!-- ===== Настройки ===== -->
   <main id="settings" hidden>
     <div class="page-title">
-      <button class="btn quiet" id="back" type="button" aria-label="Назад">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Назад
+      <button class="btn quiet" id="back" type="button" data-i18n-aria="back" aria-label="Back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span data-i18n="back">Back</span>
       </button>
-      <h1>Настройки</h1><span class="ver" id="ver"></span>
+      <h1 data-i18n="settingsTitle">Settings</h1><span class="ver" id="ver"></span>
     </div>
 
     <section class="card section" aria-labelledby="h-links">
-      <h2 id="h-links" class="sr-only">Ссылки</h2>
+      <h2 id="h-links" class="sr-only" data-i18n="linksHeading">Links</h2>
       <div class="field">
-        <label class="lbl" for="sub-url">Подписка <small>— ссылка со списком серверов</small></label>
+        <label class="lbl" for="sub-url" data-i18n="subLabel">Subscription - link with the server list</label>
         <div class="inline">
-          <input class="input" id="sub-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…">
-          <button class="btn" id="sub-paste" type="button">Вставить</button>
+          <input class="input" id="sub-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://">
+          <button class="btn" id="sub-paste" type="button" data-i18n="paste">Paste</button>
         </div>
         <p class="verdict" id="sub-verdict" aria-live="polite"></p>
       </div>
       <div class="field">
-        <label class="lbl" for="rules-url">Правила <small>— необязательно</small></label>
+        <label class="lbl" for="rules-url" data-i18n="rulesLabel">Rules - optional</label>
         <div class="inline">
-          <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="ссылка на конфиг Shadowrocket">
-          <button class="btn" id="rules-paste" type="button">Вставить</button>
+          <input class="input" id="rules-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" data-i18n-ph="rulesPh" placeholder="Shadowrocket config link">
+          <button class="btn" id="rules-paste" type="button" data-i18n="paste">Paste</button>
         </div>
         <p class="verdict" id="rules-verdict" aria-live="polite"></p>
       </div>
     </section>
 
     <section class="card section" aria-labelledby="h-more">
-      <h2 id="h-more" class="sr-only">Работа</h2>
+      <h2 id="h-more" class="sr-only" data-i18n="workHeading">Operation</h2>
+      <div class="field">
+        <label class="lbl" for="lang" data-i18n="langLabel">Language</label>
+        <select class="input" id="lang">
+          <option value="" data-i18n="langAuto">Windows language</option>
+          <option value="en" data-i18n="langEn">English</option>
+          <option value="ru" data-i18n="langRu">Russian</option>
+        </select>
+      </div>
       <div class="grid2">
         <div class="field">
-          <label class="lbl" for="server">Сервер</label>
-          <select class="input" id="server"><option value="">Автоматически</option></select>
+          <label class="lbl" for="server" data-i18n="serverLabel">Server</label>
+          <select class="input" id="server"><option value="" data-i18n="auto">Automatic</option></select>
         </div>
         <div class="field">
-          <label class="lbl" for="udp">Звонки и игры (UDP)</label>
+          <label class="lbl" for="udp" data-i18n="udpLabel">Calls and games (UDP)</label>
           <select class="input" id="udp">
-            <option value="">Автоматически</option>
-            <option value="xudp">Всегда XUDP</option>
+            <option value="" data-i18n="auto">Automatic</option>
+            <option value="xudp" data-i18n="udpXudp">Always XUDP</option>
           </select>
         </div>
         <div class="field">
-          <label class="lbl" for="sub-int">Подписку обновлять</label>
+          <label class="lbl" for="sub-int" data-i18n="subInt">Refresh subscription</label>
           <select class="input" id="sub-int">
-            <option value="60">раз в час</option><option value="360">раз в 6 часов</option>
-            <option value="720">раз в 12 часов</option><option value="1440">раз в сутки</option>
+            <option value="60" data-i18n="hourly">Every hour</option><option value="360" data-i18n="every6">Every 6 hours</option>
+            <option value="720" data-i18n="every12">Every 12 hours</option><option value="1440" data-i18n="daily">Once a day</option>
           </select>
         </div>
         <div class="field">
-          <label class="lbl" for="rules-int">Правила обновлять</label>
+          <label class="lbl" for="rules-int" data-i18n="rulesInt">Refresh rules</label>
           <select class="input" id="rules-int">
-            <option value="15">каждые 15 минут</option><option value="60">раз в час</option>
-            <option value="360">раз в 6 часов</option><option value="1440">раз в сутки</option>
+            <option value="15" data-i18n="every15">Every 15 minutes</option><option value="60" data-i18n="hourly">Every hour</option>
+            <option value="360" data-i18n="every6">Every 6 hours</option><option value="1440" data-i18n="daily">Once a day</option>
           </select>
         </div>
       </div>
       <details class="adv" id="adv">
-        <summary>Дополнительно</summary>
+        <summary data-i18n="advanced">Advanced</summary>
         <div class="grid2 checks">
-          <label class="check" title="Браузер быстрее переходит на обычное соединение"><input type="checkbox" id="quic"> Отключить QUIC</label>
-          <label class="check" title="Меньше сбоев в некоторых сетях"><input type="checkbox" id="ipv6"> Отключить IPv6</label>
-          <label class="check" title="Пока VPN работает, трафик других программ выходит только через него (локальная сеть доступна). Если VPN не работает, интернет у этих программ не открывается"><input type="checkbox" id="kill"> Kill Switch (блокировать трафик мимо VPN)</label>
-          <label class="check" title="Сообщения Windows о потере связи, восстановлении и смене сервера"><input type="checkbox" id="notify"> Уведомления</label>
-          <label class="check" title="Список сайтов и того, куда они пошли. Хранится не дольше недели, не более 1500 сайтов"><input type="checkbox" id="routelog"> Журнал маршрутов</label>
+          <label class="check" data-i18n-title="quicTitle" title="The browser switches to a normal connection sooner"><input type="checkbox" id="quic"> <span data-i18n="quic">Turn off QUIC</span></label>
+          <label class="check" id="ipv6-label" data-i18n-title="ipv6Title" title="Fewer failures on some networks"><input type="checkbox" id="ipv6"> <span data-i18n="ipv6">Turn off IPv6</span></label>
+          <label class="check" data-i18n-title="killTitle" title="While the VPN is on, other programs leave only through it (the local network stays available). If the VPN is down, the internet does not open for those programs"><input type="checkbox" id="kill"> <span data-i18n="kill">Kill Switch (block traffic that bypasses the VPN)</span></label>
+          <label class="check" data-i18n-title="notifyTitle" title="Windows messages when the link is lost, restored, or the server changes"><input type="checkbox" id="notify"> <span data-i18n="notify">Notifications</span></label>
+          <label class="check" data-i18n-title="routelogTitle" title="Sites and where they went. Kept at most a week and at most 1500 sites"><input type="checkbox" id="routelog"> <span data-i18n="routelog">Route log</span></label>
         </div>
-        <p class="hint" id="kill-hint" hidden>Kill Switch включён: пинг до серверов и прямая загрузка подписки не работают, пока VPN включён.</p>
+        <p class="hint" id="kill-hint" hidden data-i18n="killHint">Kill Switch is on: server ping and a direct subscription download do not work while the VPN is on.</p>
       </details>
       <div class="row">
-        <button class="btn" id="refresh" type="button">Обновить сейчас</button>
-        <button class="btn" id="explain-open" type="button">Проверить сайт</button>
-        <button class="btn" id="open-log" type="button">Журналы</button>
+        <button class="btn" id="refresh" type="button" data-i18n="refresh">Refresh now</button>
+        <button class="btn" id="explain-open" type="button" data-i18n="checkRule">Check rule</button>
+        <button class="btn" id="open-log" type="button" data-i18n="logs">Logs</button>
       </div>
       <p class="hint" id="geo-line" style="margin:8px 0 0"></p>
       <p class="result" id="refresh-result" hidden aria-live="polite"></p>
       <details class="more" id="rules-details" hidden>
-        <summary id="rules-summary">Правила</summary>
+        <summary id="rules-summary" data-i18n="rulesWord">Rules</summary>
         <ul class="issues" id="issues"></ul>
       </details>
     </section>
 
     <div class="actions">
-      <button class="btn primary" id="save" type="button">Сохранить</button>
-      <button class="btn" id="cancel" type="button">Отмена</button>
+      <button class="btn primary" id="save" type="button" data-i18n="save">Save</button>
+      <button class="btn" id="cancel" type="button" data-i18n="cancel">Cancel</button>
       <span class="spacer"></span>
-      <button class="btn quiet" id="text-smaller" type="button" aria-label="Уменьшить текст">А−</button>
-      <button class="btn quiet" id="text-bigger" type="button" aria-label="Увеличить текст">А+</button>
+      <button class="btn quiet" id="text-smaller" type="button" data-i18n-aria="smaller" aria-label="Smaller text">A-</button>
+      <button class="btn quiet" id="text-bigger" type="button" data-i18n-aria="bigger" aria-label="Larger text">A+</button>
       <p class="save-msg" id="save-msg" role="status" aria-live="polite"></p>
     </div>
   </main>
@@ -152,46 +162,46 @@
 </div>
 
 <dialog id="log-dlg" aria-labelledby="log-title">
-  <div class="dlg-head"><h2 id="log-title">Журналы</h2><button class="btn quiet small" id="log-close" type="button">Закрыть</button></div>
+  <div class="dlg-head"><h2 id="log-title" data-i18n="logTitle">Logs</h2><button class="btn quiet small" id="log-close" type="button" data-i18n="close">Close</button></div>
   <div class="tabs" role="tablist">
-    <button class="btn small tab" id="tab-svc" type="button" role="tab" aria-selected="true">Служба</button>
+    <button class="btn small tab" id="tab-svc" type="button" role="tab" aria-selected="true" data-i18n="tabSvc">Service</button>
     <button class="btn small tab" id="tab-xray" type="button" role="tab" aria-selected="false">Xray</button>
-    <button class="btn small tab" id="tab-routes" type="button" role="tab" aria-selected="false">Маршруты</button>
+    <button class="btn small tab" id="tab-routes" type="button" role="tab" aria-selected="false" data-i18n="tabRoutes">Routes</button>
   </div>
-  <pre id="log-text" tabindex="0">Загрузка…</pre>
+  <pre id="log-text" tabindex="0" data-i18n="loading">Loading...</pre>
   <div id="routes-pane" hidden>
     <div class="inline routes-bar">
-      <input class="input" id="routes-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Найти сайт">
-      <button class="btn small" id="routes-clear" type="button">Очистить</button>
+      <input class="input" id="routes-filter" type="search" autocomplete="off" spellcheck="false" data-i18n-ph="findSite" placeholder="Find a site">
+      <button class="btn small" id="routes-clear" type="button" data-i18n="clear">Clear</button>
     </div>
     <p class="hint" id="routes-note"></p>
-    <div class="routes-wrap"><table class="routes" id="routes-table"><thead><tr><th>Сайт</th><th>Куда</th><th class="num">Раз</th><th>Когда</th></tr></thead><tbody id="routes-body"></tbody></table></div>
+    <div class="routes-wrap"><table class="routes" id="routes-table"><thead><tr><th data-i18n="colSite">Site</th><th data-i18n="colWhere">Where</th><th class="num" data-i18n="colTimes">Times</th><th data-i18n="colWhen">When</th></tr></thead><tbody id="routes-body"></tbody></table></div>
   </div>
   <p class="diag-msg" id="diag-msg" role="status" aria-live="polite" hidden></p>
   <div class="dlg-foot">
-    <button class="btn small primary" id="diag-save" type="button" title="Соберёт отчёт для разбора неполадок и положит файл на рабочий стол">Сохранить диагностику на рабочий стол</button>
-    <button class="btn small" id="log-refresh" type="button">Обновить</button>
-    <button class="btn small" id="log-copy" type="button">Скопировать</button>
+    <button class="btn small primary" id="diag-save" type="button" data-i18n="diagSave" data-i18n-title="diagTitle" title="Builds a troubleshooting report and puts the file on the desktop">Save diagnostics to the desktop</button>
+    <button class="btn small" id="log-refresh" type="button" data-i18n="logRefresh">Refresh</button>
+    <button class="btn small" id="log-copy" type="button" data-i18n="copy">Copy</button>
   </div>
 </dialog>
 <dialog id="mode-dlg" aria-labelledby="mode-title">
-  <div class="dlg-head"><h2 id="mode-title">Сменить режим?</h2></div>
+  <div class="dlg-head"><h2 id="mode-title" data-i18n="modeAsk">Change mode?</h2></div>
   <div class="dlg-body">
     <p class="mode-text" id="mode-text"></p>
     <p class="hint" id="mode-back"></p>
   </div>
   <div class="dlg-foot">
-    <button class="btn" id="mode-cancel" type="button" autofocus>Отмена</button>
-    <button class="btn primary" id="mode-ok" type="button">ОК</button>
+    <button class="btn" id="mode-cancel" type="button" autofocus data-i18n="cancel">Cancel</button>
+    <button class="btn primary" id="mode-ok" type="button" data-i18n="ok">OK</button>
   </div>
 </dialog>
 <dialog id="rule-dlg" aria-labelledby="rule-title">
-  <div class="dlg-head"><h2 id="rule-title">Куда пойдёт сайт?</h2><button class="btn quiet small" id="rule-close" type="button">Закрыть</button></div>
+  <div class="dlg-head"><h2 id="rule-title" data-i18n="ruleTitle">Where does this rule send it?</h2><button class="btn quiet small" id="rule-close" type="button" data-i18n="close">Close</button></div>
   <div class="dlg-body">
-    <p class="hint">Введите домен или IP-адрес — программа покажет, пойдёт ли он через VPN, напрямую или будет заблокирован, и по какой строке конфига.</p>
+    <p class="hint" data-i18n="ruleHint">Enter a domain or IP address. The program shows whether it goes through the VPN, goes direct, or is blocked, and which config line decides that.</p>
     <div class="inline">
-      <input class="input" id="rule-input" type="text" autocomplete="off" spellcheck="false" placeholder="например, yandex.ru или 77.88.55.88">
-      <button class="btn primary" id="rule-go" type="button">Проверить</button>
+      <input class="input" id="rule-input" type="text" autocomplete="off" spellcheck="false" data-i18n-ph="rulePh" placeholder="for example, yandex.ru or 77.88.55.88">
+      <button class="btn primary" id="rule-go" type="button" data-i18n="ruleGo">Check</button>
     </div>
     <p class="verdict-big" id="rule-verdict" aria-live="polite" hidden></p>
     <pre class="rule-text" id="rule-text" hidden></pre>

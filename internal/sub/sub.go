@@ -180,9 +180,9 @@ func ParseLink(link string) (Server, error) {
 		Host:       q.Get("host"),
 		Path:       q.Get("path"),
 		Mode:       q.Get("mode"),
-		PublicKey:  q.Get("pbk"),
-		ShortID:    q.Get("sid"),
-		SpiderX:    q.Get("spx"),
+		PublicKey:  firstQuery(q, "pbk", "publicKey", "password"),
+		ShortID:    firstQuery(q, "sid", "shortId"),
+		SpiderX:    firstQuery(q, "spx", "spiderX"),
 		PQV:        q.Get("pqv"),
 		Service:    q.Get("serviceName"),
 		Authority:  q.Get("authority"),
@@ -238,8 +238,6 @@ func ParseLink(link string) (Server, error) {
 		}
 		if s.Finger == "" {
 			s.Finger = "chrome"
-		} else if !realityFingerprint(s.Finger) {
-			return Server{}, fmt.Errorf("%s: для REALITY отпечаток %q не подходит (нужен chrome, firefox или safari)", label(s), s.Finger)
 		}
 	default:
 		return Server{}, fmt.Errorf("%s: security=%q не поддерживается", label(s), sec)
@@ -265,14 +263,15 @@ func ParseLink(link string) (Server, error) {
 	return s, nil
 }
 
-// realityFingerprint сообщает, входит ли имя в тройку, для которой Xray гарантирует REALITY.
-// Сравнение без учёта регистра; исходная строка не меняется.
-func realityFingerprint(fp string) bool {
-	switch strings.ToLower(fp) {
-	case "chrome", "firefox", "safari":
-		return true
+// firstQuery возвращает первое непустое значение query-параметра.
+// Shadowrocket и панели пишут ключ Reality как pbk, publicKey или password.
+func firstQuery(q url.Values, keys ...string) string {
+	for _, k := range keys {
+		if v := q.Get(k); v != "" {
+			return v
+		}
 	}
-	return false
+	return ""
 }
 
 func label(s Server) string {
@@ -306,24 +305,33 @@ func decodeJSON(b []byte) (Result, error) {
 	}
 	var res Result
 	for i, cfg := range items {
-		out := pickOutbound(cfg)
-		if out == nil {
+		outs := proxyOutbounds(cfg)
+		if len(outs) == 0 {
 			res.Skipped = append(res.Skipped, fmt.Sprintf("конфиг #%d: нет прокси-outbound", i+1))
 			continue
 		}
-		addr, port := outboundEndpoint(out)
-		if addr == "" || port == 0 {
-			res.Skipped = append(res.Skipped, fmt.Sprintf("конфиг #%d: не найден адрес сервера", i+1))
-			continue
+		for _, out := range outs {
+			addr, port := outboundEndpoint(out)
+			if addr == "" || port == 0 {
+				res.Skipped = append(res.Skipped, fmt.Sprintf("конфиг #%d: не найден адрес сервера", i+1))
+				continue
+			}
+			remark, _ := cfg["remarks"].(string)
+			tag, _ := out["tag"].(string)
+			if remark == "" {
+				remark = tag
+			}
+			if remark == "" {
+				remark = fmt.Sprintf("json-%d", i+1)
+			}
+			if len(outs) > 1 && tag != "" {
+				remark = tag
+			}
+			res.Servers = append(res.Servers, Server{
+				Remark: remark, Address: addr, Port: port,
+				Network: "json", Security: "json", Outbound: out,
+			})
 		}
-		remark, _ := cfg["remarks"].(string)
-		if remark == "" {
-			remark = fmt.Sprintf("json-%d", i+1)
-		}
-		res.Servers = append(res.Servers, Server{
-			Remark: remark, Address: addr, Port: port,
-			Network: "json", Security: "json", Outbound: out,
-		})
 	}
 	if len(res.Servers) == 0 {
 		return res, errors.New("в JSON-подписке нет подходящих серверов")
@@ -333,26 +341,22 @@ func decodeJSON(b []byte) (Result, error) {
 
 var proxyProtocols = map[string]bool{"vless": true, "vmess": true, "trojan": true, "shadowsocks": true}
 
-func pickOutbound(cfg map[string]any) map[string]any {
+// proxyOutbounds возвращает каждый прокси-outbound. Раньше брался только один
+// (с меткой proxy), и второй профиль в том же JSON пропадал.
+func proxyOutbounds(cfg map[string]any) []map[string]any {
 	outs, _ := cfg["outbounds"].([]any)
-	var fallback map[string]any
+	var all []map[string]any
 	for _, o := range outs {
 		m, ok := o.(map[string]any)
 		if !ok {
 			continue
 		}
 		proto, _ := m["protocol"].(string)
-		if !proxyProtocols[proto] {
-			continue
-		}
-		if tag, _ := m["tag"].(string); tag == "proxy" {
-			return m
-		}
-		if fallback == nil {
-			fallback = m
+		if proxyProtocols[proto] {
+			all = append(all, m)
 		}
 	}
-	return fallback
+	return all
 }
 
 func outboundEndpoint(out map[string]any) (string, int) {

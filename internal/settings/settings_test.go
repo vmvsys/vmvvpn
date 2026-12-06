@@ -46,6 +46,19 @@ func TestNormalizeFixesBadValues(t *testing.T) {
 	}
 }
 
+func TestNormalizeLanguage(t *testing.T) {
+	s := Settings{Language: " RU "}
+	s.Normalize()
+	if s.Language != "ru" {
+		t.Fatalf("%q", s.Language)
+	}
+	s.Language = "de"
+	s.Normalize()
+	if s.Language != "" {
+		t.Fatalf("неизвестный язык должен следовать Windows, получено %q", s.Language)
+	}
+}
+
 func TestBrokenJSONReturnsDefaultsAndError(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.json")
 	_ = os.WriteFile(p, []byte("{not json"), 0o600)
