@@ -14,7 +14,7 @@ const (
 
 // Коды замечаний. Текст для них живёт в каталоге окна.
 const (
-	CodePlain     = "plain"        // не REALITY: пустой security, none или tls
+	CodePlain     = "plain"        // security пустой или none: VLESS без TLS
 	CodeSynthetic = "synthetic-fp" // fp=random или randomized
 	CodeSNIIP     = "sni-ip"       // REALITY, пустой sni, хост - IP
 	CodeOldFP     = "old-fp"       // REALITY, fp=ios или qq
@@ -36,9 +36,8 @@ func Classify(s Server) Mark {
 		fp = "chrome"
 	}
 	var codes []string
-	// 9443 в подписке - VLESS XHTTP с security=tls. Это не REALITY и не жёлтый/красный отпечаток,
-	// поэтому раньше строка оставалась без цвета, хотя профиль загружен.
-	if sec != "reality" {
+	// Красный только у открытого VLESS. security=tls (XHTTP за nginx, как 9443) не красный и не зелёный.
+	if sec == "" || sec == "none" {
 		codes = append(codes, CodePlain)
 	}
 	if fp == "random" || fp == "randomized" {
