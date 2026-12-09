@@ -44,6 +44,11 @@ func TestVersionResourceNumbers(t *testing.T) {
 	if !bytesContainsUTF16(b, "2011261824") {
 		t.Fatal("строка версии не содержит метку")
 	}
+	for _, s := range []string{"VMV Systems", "https://vmvsys.net max@vmvsys.net"} {
+		if !bytesContainsUTF16(b, s) {
+			t.Fatalf("строка версии не содержит %q", s)
+		}
+	}
 }
 
 func bytesContainsUTF16(b []byte, s string) bool {
