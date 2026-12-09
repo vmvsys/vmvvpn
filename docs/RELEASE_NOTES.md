@@ -52,5 +52,5 @@ Installing over an older version keeps settings.
 
 - Antivirus software may flag `xray.exe`. The program does not add Defender exclusions.
 - Checked on one Windows 11 computer. Further checks are in [WINDOWS_TEST_CHECKLIST.md](WINDOWS_TEST_CHECKLIST.md).
+- VMVVPN's own code is MIT, copyright 2026 VMV Systems. See [LICENSE](../LICENSE).
 - Xray-core is MPL-2.0. Wintun 0.14.1 is distributed with a program that uses its public API. The license texts are installed next to the program.
-- The VMVVPN project license is not chosen.

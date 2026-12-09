@@ -49,7 +49,9 @@ The executable is not code-signed. Windows SmartScreen warns on first launch.
 
 ## License
 
-Xray-core is MPL-2.0. Modifications of those files must be published. Wintun 0.14.1 uses the WireGuard LLC prebuilt-binaries terms: it is distributed only inside a program that calls the DLL through the public API. The VMVVPN project license is not chosen.
+VMVVPN's own code is under the MIT license, copyright 2026 VMV Systems. See [LICENSE](LICENSE).
+
+`xray.exe` and `wintun.dll` are separate files. They are not linked into `vmvvpn.exe`. Xray-core stays MPL-2.0. Modifications of those files must be published. Wintun 0.14.1 stays under the WireGuard LLC prebuilt-binaries terms: it is distributed only inside a program that calls the DLL through the public API. `LICENSE-Xray.txt` and `LICENSE-Wintun.txt` are installed next to those files.
 
 ## Other documents
 
