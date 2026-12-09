@@ -104,6 +104,9 @@ func versionResource(stamp string) []byte {
 		{"FileVersion", text},
 		{"ProductVersion", text},
 		{"ProductName", "VMVVPN"},
+		{"CompanyName", "VMV Systems"},
+		{"LegalCopyright", "VMV Systems"},
+		{"Comments", "https://vmvsys.net max@vmvsys.net"},
 		{"OriginalFilename", "VMVVPN-Setup.exe"},
 	} {
 		strings.Write(stringEntry(kv[0], kv[1]))
