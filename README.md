@@ -1,6 +1,6 @@
 # VMVVPN
 
-VMVVPN is a VPN client for Windows 11 x64. One installer, `VMVVPN-Setup.exe`, installs a Windows service, a tray process, and a window. The tunnel uses Xray-core with TUN and Wintun. Servers come from a VLESS subscription. Routing uses a subset of Shadowrocket rule syntax.
+VMVVPN is a VPN client for Windows 11 x64. One installer, `VMVVPN-Setup.exe`, installs a Windows service, a tray process, and a window. The tunnel uses Xray-core with TUN and Wintun. Servers come from a VLESS subscription. A subscription can also contain a plain WireGuard profile (`wireguard://`) or an AmneziaWG `vpn://` conf whose header fields are the ordinary WireGuard message types. Those profiles are brought up with the Windows WireGuard driver (`WireGuardCreateAdapter`, `WireGuardSetConfiguration`, `WireGuardSetAdapterState` in `wireguard.dll`). A profile with AmneziaWG junk, a changed header, or an xray `fm` finalmask is kept in the list and is not sent as plain WireGuard. Routing uses a subset of Shadowrocket rule syntax.
 
 Author: VMV Systems. Site: https://vmvsys.net. Email: max@vmvsys.net.
 
