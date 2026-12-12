@@ -552,7 +552,7 @@ func (g *Guard) fail(msg string) {
 
 // ---------- сессия ----------
 
-func (g *Guard) session(ctx context.Context, s settings.Settings, srv sub.Server) sessionResult {
+func (g *Guard) xraySession(ctx context.Context, s settings.Settings, srv sub.Server) sessionResult {
 	start := time.Now()
 	res := sessionResult{}
 	finish := func(r endReason) sessionResult {

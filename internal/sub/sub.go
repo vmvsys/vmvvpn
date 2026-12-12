@@ -17,6 +17,8 @@ import (
 
 // Server — один сервер из подписки.
 type Server struct {
+	// Protocol is empty or "vless" for the existing path, "wireguard", or "amneziawg".
+	Protocol   string         `json:"protocol,omitempty"`
 	Remark     string         `json:"remark"`
 	Address    string         `json:"address"`
 	Port       int            `json:"port"`
@@ -43,6 +45,9 @@ type Server struct {
 
 	// Outbound — готовый outbound из JSON-подписки (Network == "json").
 	Outbound map[string]any `json:"outbound,omitempty"`
+
+	// WG is set for wireguard:// and for an AmneziaWG vpn:// profile.
+	WG *WireGuard `json:"wg,omitempty"`
 }
 
 // Key — стабильный отпечаток сервера: меняется, если изменились параметры подключения.
@@ -105,11 +110,7 @@ func Decode(body []byte) (Result, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if !strings.HasPrefix(strings.ToLower(line), "vless://") {
-			res.Skipped = append(res.Skipped, "не VLESS: "+schemeOf(line))
-			continue
-		}
-		srv, err := ParseLink(line)
+		srv, err := parseSubscriptionLine(line)
 		if err != nil {
 			res.Skipped = append(res.Skipped, err.Error())
 			continue
@@ -117,9 +118,22 @@ func Decode(body []byte) (Result, error) {
 		res.Servers = append(res.Servers, srv)
 	}
 	if len(res.Servers) == 0 {
-		return res, errors.New("в подписке нет поддерживаемых серверов VLESS")
+		return res, errors.New("в подписке нет поддерживаемых серверов")
 	}
 	return res, nil
+}
+
+func parseSubscriptionLine(line string) (Server, error) {
+	switch {
+	case strings.HasPrefix(strings.ToLower(line), "vless://"):
+		return ParseLink(line)
+	case strings.HasPrefix(strings.ToLower(line), "wireguard://"):
+		return ParseWireGuard(line)
+	case strings.HasPrefix(strings.ToLower(line), "vpn://"):
+		return ParseAmneziaWG(line)
+	default:
+		return Server{}, errors.New("неподдерживаемая схема: " + schemeOf(line))
+	}
 }
 
 func schemeOf(s string) string {
