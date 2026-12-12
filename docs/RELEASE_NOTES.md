@@ -12,7 +12,7 @@ Windows `FileVersion` and `ProductVersion` are four 16-bit fields from that stam
 
 ## Changes in this build
 
-A subscription may include `wireguard://` from 3x-ui and an AmneziaWG `vpn://` conf. An ordinary WireGuard profile is started with the Windows WireGuard driver API in `wireguard.dll`. VLESS is unchanged. A profile that carries AmneziaWG junk, a non-default header, or an xray `fm` finalmask stays in the server list and is not opened as plain WireGuard.
+A subscription may include `wireguard://` from 3x-ui and an AmneziaWG `vpn://` conf. An ordinary WireGuard profile is started with the Windows WireGuard driver API in `wireguard.dll`. A profile with AmneziaWG junk or a non-default header is started with the AmneziaWG Windows tunnel (`IpcSet` on `amneziawg-go`, over Wintun, then the official address and route setup). VLESS is unchanged. An xray `fm` finalmask stays in the server list and is not opened.
 
 Every accepted VLESS profile from a subscription is kept. A Reality fingerprint is kept when it is not `chrome`, `firefox`, or `safari`. An empty `fp` stays `chrome`. If `sni` is omitted and the host is a domain name, that host is used as `serverName`. An explicit `sni` is left unchanged. A host that is already an IP keeps a Client Hello without SNI. An `fm` parameter is passed through to `finalmask`. It is not added when the link has none.
 

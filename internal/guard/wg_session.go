@@ -3,8 +3,10 @@ package guard
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
+	"vmvvpn/internal/awg"
 	"vmvvpn/internal/settings"
 	"vmvvpn/internal/sub"
 	"vmvvpn/internal/wgnt"
@@ -22,24 +24,40 @@ func (g *Guard) wireguardSession(ctx context.Context, s settings.Settings, srv s
 	finish := func(r endReason) sessionResult {
 		return sessionResult{reason: r, lived: time.Since(start)}
 	}
-	if srv.WG != nil && !srv.WG.Ordinary() {
-		g.fail("этот профиль WireGuard не обычный: у него маска AmneziaWG или finalmask, драйвер wireguard-nt их не применяет")
+	if srv.WG != nil && srv.WG.FinalMask != nil {
+		g.fail("finalmask не открывается: " + strings.Join(srv.WG.FinalMaskKinds(), ", ") + ". Ни wireguard-nt, ни туннель AmneziaWG для Windows не применяют эти маски xray")
 		g.update(func(st *State) { st.Phase = PhaseError })
 		return finish(endConfig)
 	}
-	if !isWindows {
-		g.fail("WireGuardCreateAdapter есть только в Windows")
-		g.update(func(st *State) { st.Phase = PhaseError })
-		return finish(endConfig)
-	}
-	tun, err := wgnt.Start(g.opt.InstallDir, srv, s.IPv6 != "proxy")
+	connect, err := ResolveHost(ctx, srv.Address, s.ServerResolver)
 	if err != nil {
 		g.fail(err.Error())
 		g.update(func(st *State) { st.Phase = PhaseError })
 		return finish(endConfig)
 	}
+	srv.Address = connect
+	blockV6 := s.IPv6 != "proxy"
+	var stop func()
+	if srv.WG != nil && srv.WG.Ordinary() {
+		tun, err := wgnt.Start(g.opt.InstallDir, srv, blockV6)
+		if err != nil {
+			g.fail(err.Error())
+			g.update(func(st *State) { st.Phase = PhaseError })
+			return finish(endConfig)
+		}
+		stop = tun.Close
+		g.logf("адаптер WireGuard поднят: %s", srv.String())
+	} else {
+		tun, err := awg.Start(srv, blockV6)
+		if err != nil {
+			g.fail(err.Error())
+			g.update(func(st *State) { st.Phase = PhaseError })
+			return finish(endConfig)
+		}
+		stop = tun.Close
+		g.logf("туннель AmneziaWG поднят: %s", srv.String())
+	}
 	g.curK.Store(srv.Key())
-	g.logf("адаптер WireGuard поднят: %s", srv.String())
 	g.update(func(st *State) {
 		st.Running, st.Healthy = true, true
 		st.Phase = PhaseOn
@@ -48,7 +66,6 @@ func (g *Guard) wireguardSession(ctx context.Context, s settings.Settings, srv s
 		st.Since = time.Now()
 	})
 	up := true
-	stop := func() { tun.Close() }
 	finishUp := func(r endReason) sessionResult {
 		return sessionResult{reason: r, lived: time.Since(start), healthy: up}
 	}

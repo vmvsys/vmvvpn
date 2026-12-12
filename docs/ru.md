@@ -6,7 +6,7 @@
 
 ## Что это
 
-VMVVPN - VPN-клиент для Windows 11 x64. Один установщик, `VMVVPN-Setup.exe`, ставит службу Windows, процесс в трее и окно. Туннель - Xray-core с TUN и Wintun. Серверы берутся из подписки VLESS. Подписка также может содержать обычный профиль WireGuard (`wireguard://`) или конфиг AmneziaWG `vpn://`, у которого поля заголовка совпадают с обычными типами сообщений WireGuard. Такие профили поднимает драйвер WireGuard для Windows (`WireGuardCreateAdapter`, `WireGuardSetConfiguration`, `WireGuardSetAdapterState` в `wireguard.dll`). Профиль с мусором AmneziaWG, изменённым заголовком или finalmask `fm` остаётся в списке и не отправляется как обычный WireGuard. Маршрутизация использует подмножество синтаксиса правил Shadowrocket.
+VMVVPN - VPN-клиент для Windows 11 x64. Один установщик, `VMVVPN-Setup.exe`, ставит службу Windows, процесс в трее и окно. Туннель - Xray-core с TUN и Wintun. Серверы берутся из подписки VLESS. Подписка также может содержать обычный профиль WireGuard (`wireguard://`) или конфиг AmneziaWG `vpn://`, у которого поля заголовка совпадают с обычными типами сообщений WireGuard. Обычный профиль поднимает драйвер WireGuard для Windows (`WireGuardCreateAdapter`, `WireGuardSetConfiguration`, `WireGuardSetAdapterState` в `wireguard.dll`). Профиль с мусором AmneziaWG, нестандартными `H1`-`H4` или другими полями AmneziaWG поднимает туннель AmneziaWG для Windows: Wintun, затем `IpcSet`, затем `Up`, затем официальная настройка адресов, маршрутов и привязки сокета рукопожатия. Finalmask `fm` из xray (`salamander`, `mkcp-legacy`, `xdns`, `xicmp`, `noise`, `header-custom`, `realm`, `udphop`, `sudoku`, `fragment`, `xmc`) остаётся в списке и не открывается. Ни один из этих драйверов такие маски не применяет. Маршрутизация использует подмножество синтаксиса правил Shadowrocket.
 
 ## Требования
 
@@ -53,7 +53,7 @@ SKIP_TESTS=1 ./build.sh
 
 Собственный код VMVVPN распространяется по лицензии MIT, copyright 2026 VMV Systems. Текст: [LICENSE](../LICENSE).
 
-`xray.exe` и `wintun.dll` - отдельные файлы. Они не вшиты в `vmvvpn.exe`. Xray-core остаётся под MPL-2.0. Изменения этих файлов нужно публиковать. Wintun 0.14.1 остаётся на условиях готовых сборок WireGuard LLC: только внутри программы, которая вызывает DLL через публичный API. Рядом с этими файлами ставятся `LICENSE-Xray.txt` и `LICENSE-Wintun.txt`.
+`xray.exe` и `wintun.dll` - отдельные файлы. Они не вшиты в `vmvvpn.exe`. Xray-core остаётся под MPL-2.0. Изменения этих файлов нужно публиковать. Wintun 0.14.1 остаётся на условиях готовых сборок WireGuard LLC: только внутри программы, которая вызывает DLL через публичный API. Рядом с этими файлами ставятся `LICENSE-Xray.txt` и `LICENSE-Wintun.txt`. Туннель AmneziaWG вшивает `github.com/amnezia-vpn/amneziawg-go` v3.1.20260814 (MIT) и загружает ту же `wintun.dll`.
 
 ## Заметки к релизу
 

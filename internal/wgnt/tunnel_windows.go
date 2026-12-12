@@ -46,7 +46,13 @@ func Start(dir string, s sub.Server, blockIPv6 bool) (*Tunnel, error) {
 		t.Close()
 		return nil, fmt.Errorf("WireGuardSetConfiguration: %v", callErr)
 	}
-	if err := assignAddresses(getLUID, handle, s.WG.Addresses, blockIPv6); err != nil {
+	var luid uint64
+	r, _, callErr = getLUID.Call(handle, uintptr(unsafe.Pointer(&luid)))
+	if r == 0 {
+		t.Close()
+		return nil, fmt.Errorf("WireGuardGetAdapterLUID: %v", callErr)
+	}
+	if err := AssignAddresses(luid, s.WG.Addresses, blockIPv6); err != nil {
 		t.Close()
 		return nil, err
 	}
@@ -85,12 +91,8 @@ func openDLL(dir string) (*windows.LazyDLL, error) {
 	return dll, nil
 }
 
-func assignAddresses(getLUID *windows.LazyProc, handle uintptr, cidrs []string, blockIPv6 bool) error {
-	var luid uint64
-	r, _, callErr := getLUID.Call(handle, uintptr(unsafe.Pointer(&luid)))
-	if r == 0 {
-		return fmt.Errorf("WireGuardGetAdapterLUID: %v", callErr)
-	}
+// AssignAddresses sets interface addresses with CreateUnicastIpAddressEntry.
+func AssignAddresses(luid uint64, cidrs []string, blockIPv6 bool) error {
 	iphlp := windows.NewLazySystemDLL("iphlpapi.dll")
 	init := iphlp.NewProc("InitializeUnicastIpAddressEntry")
 	create := iphlp.NewProc("CreateUnicastIpAddressEntry")

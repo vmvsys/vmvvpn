@@ -5,6 +5,7 @@ on:
     paths:
       - "internal/sub/**"
       - "internal/wgnt/**"
+      - "internal/awg/**"
       - "internal/xcfg/**"
       - "internal/ui/**"
       - "internal/api/**"
@@ -14,6 +15,7 @@ on:
     paths:
       - "internal/sub/**"
       - "internal/wgnt/**"
+      - "internal/awg/**"
       - "internal/xcfg/**"
       - "internal/ui/**"
       - "internal/api/**"
@@ -28,6 +30,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test ./internal/sub ./internal/wgnt ./internal/xcfg -count=1 -timeout 3m
+      - run: go test ./internal/sub ./internal/wgnt ./internal/awg ./internal/xcfg -count=1 -timeout 8m
       - run: go test ./internal/ui -count=1 -timeout 3m -run "^(TestResolveLanguage|TestQuitStopsThenExits|TestConnectedHelp|TestEnsureServiceStartsWhenStopped)$"
       - run: go test ./internal/api ./internal/settings -count=1 -timeout 3m -run "^(TestLanguagePatchKeepsUnset|TestNormalizeLanguage|TestNormalizeSharesRefresh)$"

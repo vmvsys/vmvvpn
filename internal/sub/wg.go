@@ -69,6 +69,25 @@ func (w *WireGuard) Ordinary() bool {
 	return !a.RandomTrailers && !a.DisableCookies
 }
 
+// FinalMaskKinds lists the xray finalmask types on this profile.
+func (w *WireGuard) FinalMaskKinds() []string {
+	if w == nil || w.FinalMask == nil {
+		return nil
+	}
+	var out []string
+	for _, layer := range []string{"udp", "tcp"} {
+		list, _ := w.FinalMask[layer].([]any)
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			kind, _ := m["type"].(string)
+			if kind != "" {
+				out = append(out, layer+"/"+kind)
+			}
+		}
+	}
+	return out
+}
+
 func defaultHeader(got, def string) bool {
 	got = strings.TrimSpace(got)
 	return got == "" || got == def
